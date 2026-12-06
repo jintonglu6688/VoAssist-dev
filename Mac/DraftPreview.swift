@@ -1,0 +1,54 @@
+import AVFoundation
+import SwiftUI
+
+/// Audition unsaved settings without publishing a voice or writing shared files.
+struct DraftPreview: View {
+    static let sample = "请打开 Finder 窗口，输入编号 1234，然后按 Return 确认。"
+
+    let scheme: VoiceScheme
+    var rules: [ReadingRule]?
+    @State var text = Self.sample
+    @State private var synthesizing = false
+    @State private var task: Task<Void, Never>?
+    @State private var player: AVAudioPlayer?
+    @State private var failed = false
+
+    var body: some View {
+        TextField("试听文字", text: $text)
+        Button(synthesizing ? "正在合成…" : "试听例句", action: play)
+            .disabled(synthesizing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .onChange(of: scheme) { _ in stop() }
+            .onChange(of: rules) { _ in stop() }
+            .onChange(of: text) { _ in stop() }
+            .onDisappear(perform: stop)
+            .alert("无法试听这段文字", isPresented: $failed) { Button("好") {} }
+    }
+
+    private func play() {
+        stop()
+        synthesizing = true
+        let ssml = VoiceOverRate.previewSSML(text, percent: 50)
+        task = Task.detached(priority: .userInitiated) { [scheme, rules] in
+            var samples: [Float] = []
+            let book = rules.map(RuleBook.init) ?? .shared()
+            let status = BoostSynthesis.runPieces(ssml: ssml, scheme: scheme, settings: .shared(), rules: book,
+                                                 main: SystemVoice(), other: SystemVoice(), isCancelled: { Task.isCancelled }) {
+                samples.append(contentsOf: $0)
+            }
+            guard !Task.isCancelled else { return }
+            let audio = status == .ok && !samples.isEmpty ? WAV.data(samples, sampleRate: SystemVoice.sampleRate) : nil
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                synthesizing = false
+                player = audio.flatMap { try? AVAudioPlayer(data: $0) }
+                failed = player?.play() != true
+            }
+        }
+    }
+
+    private func stop() {
+        task?.cancel()
+        player?.stop()
+        synthesizing = false
+    }
+}

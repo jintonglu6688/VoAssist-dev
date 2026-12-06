@@ -16,7 +16,9 @@ struct VoAssistMacApp: App {
 private struct MacSettings: View {
     @State private var schemes: [VoiceScheme] = []
     @SceneStorage("settingsScheme") private var selection = VoiceScheme.defaultTingting.id.uuidString
-    @State private var creating = false
+    @State private var editing: VoiceScheme?
+    @State private var isNew = false
+    @State private var showingRules = false
     @State private var error: String?
     @State private var preview = AVSpeechSynthesizer()
 
@@ -36,7 +38,8 @@ private struct MacSettings: View {
                 .accessibilityLabel(Text("语音方案，\(selected?.name ?? "未选择")"))
                 Button("新建方案…") {
                     preview.stopSpeaking(at: .immediate)
-                    creating = true
+                    isNew = true
+                    editing = VoiceScheme(name: "", main: .tingting, secondary: .samantha)
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
@@ -46,7 +49,18 @@ private struct MacSettings: View {
                 if selected.secondary != nil {
                     BoostSlider(title: "英文语速", value: rateBinding(selected, .other))
                 }
-                Button("试听当前方案") { play(selected) }
+                HStack {
+                    Button("编辑方案…") {
+                        preview.stopSpeaking(at: .immediate)
+                        isNew = false
+                        editing = selected
+                    }
+                    Button("试听当前方案") { play(selected) }
+                }
+            }
+            Button("朗读修正规则…") {
+                preview.stopSpeaking(at: .immediate)
+                showingRules = true
             }
             Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
                 .font(.callout)
@@ -55,7 +69,7 @@ private struct MacSettings: View {
             reload()
             AVSpeechSynthesisProviderVoice.updateSpeechVoices()
             if CommandLine.arguments.contains("-autotest") {
-                ExtensionProbe.run(text: NewSchemeView.sample, scheme: .defaultTingting) { result in
+                ExtensionProbe.run(text: DraftPreview.sample, scheme: .defaultTingting) { result in
                     print(result.lines.joined(separator: "\n"))
                     exit(result.ok ? 0 : 1)
                 }
@@ -63,12 +77,21 @@ private struct MacSettings: View {
         }
         .onDisappear { preview.stopSpeaking(at: .immediate) }
         .onChange(of: selection) { _ in preview.stopSpeaking(at: .immediate) }
-        .sheet(isPresented: $creating) {
-            NewSchemeView { scheme in
-                schemes = try VoiceScheme.add(scheme)
-                selection = scheme.id.uuidString
+        .sheet(item: $editing) { original in
+            SchemeEditor(draft: original, isNew: isNew) { draft in
+                schemes = try VoiceScheme.store(draft, replacing: isNew ? nil : original)
+                selection = draft.id.uuidString
+                if isNew || original.name != draft.name || original.language != draft.language {
+                    AVSpeechSynthesisProviderVoice.updateSpeechVoices()
+                }
+            } remove: {
+                schemes = try VoiceScheme.remove(original)
+                selection = schemes.first?.id.uuidString ?? ""
                 AVSpeechSynthesisProviderVoice.updateSpeechVoices()
             }
+        }
+        .sheet(isPresented: $showingRules) {
+            ReadingRulesView(scheme: selected ?? .defaultTingting)
         }
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
@@ -103,7 +126,7 @@ private struct MacSettings: View {
             return
         }
         preview.stopSpeaking(at: .immediate)
-        let phrase = AVSpeechUtterance(string: NewSchemeView.sample)
+        let phrase = AVSpeechUtterance(string: DraftPreview.sample)
         phrase.voice = voice
         preview.speak(phrase)
     }

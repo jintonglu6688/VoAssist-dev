@@ -148,23 +148,43 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     @discardableResult
     public static func save(_ list: [VoiceScheme]) -> Bool { SharedStore.write(list, file) }
 
-    enum CreationError: String, LocalizedError {
+    enum EditError: String, LocalizedError {
         case unreadable = "无法读取共享方案，请重试。"
+        case changed = "方案已变更，请关闭编辑窗口并重新打开。"
         case emptyName = "请输入方案名称。"
         case duplicateName = "已有同名方案，请换一个名称。"
         case writeFailed = "方案保存失败，请检查共享方案是否可写。"
         var errorDescription: String? { rawValue }
     }
 
-    /// Append to the latest list so changing an existing scheme's speed survives creating another one.
-    static func add(_ scheme: VoiceScheme) throws -> [VoiceScheme] {
-        guard var list = loadIfOpen() else { throw CreationError.unreadable }
-        var new = scheme
-        new.name = new.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.name.isEmpty else { throw CreationError.emptyName }
-        guard !list.contains(where: { $0.name == new.name }) else { throw CreationError.duplicateName }
-        list.append(new)
-        guard save(list) else { throw CreationError.writeFailed }
+    /// Edit against the version shown in the window and preserve every other scheme in the shared file.
+    static func store(_ draft: VoiceScheme, replacing original: VoiceScheme? = nil) throws -> [VoiceScheme] {
+        try changeList { list in
+            var scheme = draft
+            scheme.name = scheme.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !scheme.name.isEmpty else { throw EditError.emptyName }
+            guard !list.contains(where: { $0.id != original?.id && $0.name == scheme.name }) else { throw EditError.duplicateName }
+            if let original {
+                guard let index = list.firstIndex(of: original), scheme.id == original.id else { throw EditError.changed }
+                list[index] = scheme
+            } else {
+                guard !list.contains(where: { $0.id == scheme.id }) else { throw EditError.changed }
+                list.append(scheme)
+            }
+        }
+    }
+
+    static func remove(_ original: VoiceScheme) throws -> [VoiceScheme] {
+        try changeList { list in
+            guard let index = list.firstIndex(of: original) else { throw EditError.changed }
+            list.remove(at: index)
+        }
+    }
+
+    private static func changeList(_ change: (inout [VoiceScheme]) throws -> Void) throws -> [VoiceScheme] {
+        guard var list = loadIfOpen() else { throw EditError.unreadable }
+        try change(&list)
+        guard save(list) else { throw EditError.writeFailed }
         return list
     }
 

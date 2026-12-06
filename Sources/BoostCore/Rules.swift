@@ -55,8 +55,10 @@ public struct ReadingRule: Codable, Identifiable, Equatable, Hashable {
 
     var template: String { regex ? replace : NSRegularExpression.escapedTemplate(for: replace) }
 
-    public enum RuleError: Error, Equatable {
+    public enum RuleError: LocalizedError, Equatable {
         case emptyFind, badPattern
+
+        public var errorDescription: String? { message }
 
         public var message: String {
             switch self {
@@ -109,6 +111,20 @@ public struct RuleBook {
 
     @discardableResult
     public static func save(_ rules: [ReadingRule]) -> Bool { SharedStore.write(rules, "rules.json") }
+
+    enum EditError: String, LocalizedError {
+        case changed = "无法读取原有规则，或规则已变更。请关闭窗口后重新打开。"
+        case writeFailed = "规则保存失败，请检查共享规则是否可写。"
+        var errorDescription: String? { rawValue }
+    }
+
+    static func save(_ rules: [ReadingRule], replacing original: [ReadingRule]) throws {
+        guard loadRulesIfOpen() == original else { throw EditError.changed }
+        for rule in rules {
+            if case .failure(let error) = rule.compiled() { throw error }
+        }
+        guard save(rules) else { throw EditError.writeFailed }
+    }
 
     private static let lock = NSLock()
     private static var cache: (Date?, RuleBook)?

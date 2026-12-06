@@ -477,18 +477,60 @@ final class SharedFileTests: XCTestCase {
         XCTAssertTrue(VoiceScheme.save([original]))
         var custom = VoiceScheme(name: "  粤语  ", main: .sinji, secondary: .samantha)
         custom.boost = 2.5
-        let saved = try VoiceScheme.add(custom)
+        let saved = try VoiceScheme.store(custom)
         custom.name = "粤语"
         XCTAssertEqual(saved, [original, custom])
         XCTAssertEqual(VoiceScheme.load(), saved)
-        XCTAssertThrowsError(try VoiceScheme.add(custom))
+        XCTAssertThrowsError(try VoiceScheme.store(custom))
         XCTAssertEqual(VoiceScheme.load(), saved)
 
         let file = dir.appendingPathComponent(VoiceScheme.file)
         let damaged = Data("{".utf8)
         try damaged.write(to: file)
-        XCTAssertThrowsError(try VoiceScheme.add(custom))
+        XCTAssertThrowsError(try VoiceScheme.store(custom))
         XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
+    func testEditingAndDeletingSchemesPreservesIdentityAndRejectsStaleDrafts() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer { SharedStore.testContainer = nil; try? FileManager.default.removeItem(at: dir) }
+        let original = VoiceScheme.defaultTingting
+        var draft = original
+        draft.name = "编号"
+        draft.numbers = .digits
+        draft.boost = 2
+        draft.secondaryBoost = 0.8
+        let other = VoiceScheme(name: "文章", main: .sinji, secondary: .samantha)
+        _ = try VoiceScheme.store(other)
+        let saved = try VoiceScheme.store(draft, replacing: original)
+        XCTAssertEqual(saved, [draft, other])
+        XCTAssertEqual(saved[0].providerIdentifier, original.providerIdentifier)
+        XCTAssertEqual(saved[0].prepared("编号1234", rules: RuleBook([])), "编号一二三四")
+        var duplicate = draft
+        duplicate.name = other.name
+        XCTAssertThrowsError(try VoiceScheme.store(duplicate, replacing: draft))
+        XCTAssertThrowsError(try VoiceScheme.remove(original))
+        XCTAssertThrowsError(try VoiceScheme.store(original, replacing: original))
+        XCTAssertEqual(try VoiceScheme.remove(draft), [other])
+        XCTAssertEqual(try VoiceScheme.remove(other), [])
+        XCTAssertEqual(VoiceScheme.load(), [])
+    }
+
+    func testRuleDraftValidationAndConcurrentEdits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer { SharedStore.testContainer = nil; try? FileManager.default.removeItem(at: dir) }
+        let rule = ReadingRule(find: "甲词", replace: "蓝色")
+        try RuleBook.save([rule], replacing: [])
+        XCTAssertEqual(RuleBook(RuleBook.loadRules()).apply("甲词1234"), "蓝色1234")
+        XCTAssertThrowsError(try RuleBook.save([], replacing: []))
+        XCTAssertThrowsError(try RuleBook.save([ReadingRule(find: "", replace: "空")], replacing: [rule]))
+        XCTAssertEqual(RuleBook.loadRules(), [rule])
+        try RuleBook.save([], replacing: [rule])
+        XCTAssertEqual(RuleBook.loadRules(), [])
     }
 
     func testUpdatingBoostPreservesOtherSchemesAndUnreadableFiles() throws {
