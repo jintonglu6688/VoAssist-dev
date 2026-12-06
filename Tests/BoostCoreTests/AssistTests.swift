@@ -464,6 +464,33 @@ final class ApplePlanTests: XCTestCase {
 }
 
 final class SharedFileTests: XCTestCase {
+    func testAddingBilingualSchemePreservesTheSelectedVoice() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer {
+            SharedStore.testContainer = nil
+            try? FileManager.default.removeItem(at: dir)
+        }
+        var original = VoiceScheme.defaultTingting
+        original.boost = 1.8
+        XCTAssertTrue(VoiceScheme.save([original]))
+        var custom = VoiceScheme(name: "  粤语  ", main: .sinji, secondary: .samantha)
+        custom.boost = 2.5
+        let saved = try VoiceScheme.add(custom)
+        custom.name = "粤语"
+        XCTAssertEqual(saved, [original, custom])
+        XCTAssertEqual(VoiceScheme.load(), saved)
+        XCTAssertThrowsError(try VoiceScheme.add(custom))
+        XCTAssertEqual(VoiceScheme.load(), saved)
+
+        let file = dir.appendingPathComponent(VoiceScheme.file)
+        let damaged = Data("{".utf8)
+        try damaged.write(to: file)
+        XCTAssertThrowsError(try VoiceScheme.add(custom))
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
     func testUpdatingBoostPreservesOtherSchemesAndUnreadableFiles() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -2,7 +2,7 @@
 
 让 iOS 旁白（VoiceOver）用**系统自带的苹果声音**读得更顺心：语速加倍、中英双语、朗读修正、数字读法，方案可以分享给别人。不带任何第三方语音库。
 
-原生 Mac 开发版已接入“婷婷+Samantha”双语方案和 1–6 倍加速。[Mac 版的使用与编译](#原生-mac-开发版)
+原生 Mac 开发版支持自定义中英双语方案和 1–6 倍加速。[Mac 版的使用与编译](#原生-mac-开发版)
 
 > VoAssist is an iOS speech synthesis extension (`AVSpeechSynthesisProviderAudioUnit`) for VoiceOver users. Inside the extension it reads with Apple's own built-in voices and adds what VoiceOver lacks: a Sonic speed boost (the same version NVDA uses), Chinese/English reading with a second voice, user reading rules, number reading and shareable voice schemes. The documentation is in Chinese.
 
@@ -75,9 +75,9 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 
 ## 原生 Mac 开发版
 
-1. 打开 Mac 版旁白助手，用“语速加倍”滑块调整倍率，可点“试听当前方案”听效果。键盘或旁白均可调节滑块。
-2. 在“旁白实用工具 → 语音”里为中文选择“婷婷+Samantha”。普通话、台湾国语和粤语列表各有一个条目。声音列表刷新可能需要片刻。
-3. 倍率由扩展在下一条请求时读取。关闭设置窗口后，系统仍可使用该声音。当前 Mac 界面提供一个固定方案，iOS 版另有自定义方案和规则编辑功能。
+1. 打开 Mac 版旁白助手，点“新建方案…”（⌘N），输入名称，选择中文主声音和英文副声音，调节语速倍率。“试听此方案”会用所选声音和倍率朗读一句中英混合文本。按回车保存，或按 Esc 取消。
+2. 在“旁白实用工具 → 语音”中为中文选择刚保存的方案名。普通话、台湾国语和粤语列表都能找到它，系统刷新可能需要片刻。原来的“婷婷+Samantha”也可继续使用。
+3. 在旁白助手的“语音方案”菜单里选择要试听或调速的方案。调好的倍率在下一次朗读时生效，关闭设置窗口后旁白也能继续使用它。
 
 用 `xcodegen generate` 生成同一个工程，选择 **VoAssistMac** scheme 和 **My Mac**，为 Mac 宿主、语音扩展、语音服务选择同一个 Apple Development 团队后构建。Mac App Group 按签名团队派生，不需要修改 iOS 标识。部署目标为 macOS 13，本地系统集成测试环境为 Apple 芯片、macOS 26.7.3。[Mac 平台开发笔记](docs/开发笔记.md#原生-macos)
 

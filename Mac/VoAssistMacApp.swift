@@ -7,74 +7,110 @@ struct VoAssistMacApp: App {
         Window("旁白助手", id: "settings") {
             MacSettings()
                 .padding(24)
-                .frame(width: 420)
+                .frame(width: 460)
         }
         .windowResizability(.contentSize)
     }
 }
 
 private struct MacSettings: View {
-    private let scheme = VoiceScheme.defaultTingting
-    @State private var boost = 1.0
-    @State private var canEdit = false
+    @State private var schemes: [VoiceScheme] = []
+    @SceneStorage("settingsScheme") private var selection = VoiceScheme.defaultTingting.id.uuidString
+    @State private var creating = false
     @State private var error: String?
     @State private var preview = AVSpeechSynthesizer()
 
+    private var selected: VoiceScheme? { schemes.first { $0.id.uuidString == selection } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(scheme.name).font(.title2)
-            Text("在“旁白实用工具”的“语音”中选择这个方案。婷婷读中文，Samantha 读英文。")
             HStack {
-                Slider(value: Binding(get: { boost }, set: saveBoost),
-                       in: VoiceScheme.boostRange, step: 0.1) { Text("语速加倍") }
-                    .accessibilityLabel("语速加倍")
-                    .accessibilityValue(Text("\(boost.formatted()) 倍"))
-                    .disabled(!canEdit)
-                Text("\(boost.formatted()) 倍").monospacedDigit().accessibilityHidden(true)
-            }
-            Button("试听当前方案") {
-                // macOS prefixes the provider's identifier with the extension bundle ID in the system list.
-                let id = scheme.providerIdentifier
-                guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: {
-                    $0.identifier == id || $0.identifier.hasSuffix("." + id)
-                }) else {
-                    error = "系统还没有列出这个声音，请稍后再试。"
-                    return
+                Text("语音方案")
+                Menu(selected?.name ?? "请选择") {
+                    Picker("语音方案", selection: $selection) {
+                        ForEach(schemes) { Text($0.name).tag($0.id.uuidString) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
-                preview.stopSpeaking(at: .immediate)
-                let phrase = AVSpeechUtterance(string: "请打开 Finder，然后按 Return。")
-                phrase.voice = voice
-                preview.speak(phrase)
+                .accessibilityLabel(Text("语音方案，\(selected?.name ?? "未选择")"))
+                Button("新建方案…") {
+                    preview.stopSpeaking(at: .immediate)
+                    creating = true
+                }
+                .keyboardShortcut("n", modifiers: .command)
             }
+            if let selected {
+                Text([selected.main.name, selected.secondary?.name].compactMap { $0 }.joined(separator: " + "))
+                BoostSlider(value: Binding(get: { selected.boost }, set: { value in
+                    if VoiceScheme.saveBoost(value, for: selected.id) {
+                        reload()
+                    } else {
+                        error = "语速保存失败，请检查共享方案是否可写。"
+                    }
+                }))
+                Button("试听当前方案") { play(selected) }
+            }
+            Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
+                .font(.callout)
         }
         .onAppear {
-            if SharedStore.container != nil,
-               let saved = VoiceScheme.loadIfOpen()?.first(where: { $0.id == scheme.id }) {
-                boost = saved.boost
-                canEdit = true
-            } else {
-                canEdit = false
-                error = "无法读取共享方案。请确认主程序和语音扩展使用同一团队签名和 App Group。"
-            }
+            reload()
             AVSpeechSynthesisProviderVoice.updateSpeechVoices()
             if CommandLine.arguments.contains("-autotest") {
-                ExtensionProbe.run(text: "请打开 Finder，然后按 Return。", scheme: scheme) { result in
+                ExtensionProbe.run(text: NewSchemeView.sample, scheme: .defaultTingting) { result in
                     print(result.lines.joined(separator: "\n"))
                     exit(result.ok ? 0 : 1)
                 }
             }
         }
         .onDisappear { preview.stopSpeaking(at: .immediate) }
+        .onChange(of: selection) { _ in preview.stopSpeaking(at: .immediate) }
+        .sheet(isPresented: $creating) {
+            NewSchemeView { scheme in
+                schemes = try VoiceScheme.add(scheme)
+                selection = scheme.id.uuidString
+                AVSpeechSynthesisProviderVoice.updateSpeechVoices()
+            }
+        }
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
     }
 
-    private func saveBoost(_ value: Double) {
-        if VoiceScheme.saveBoost(value, for: scheme.id) {
-            boost = value
-        } else {
-            error = "语速保存失败，请检查共享方案是否可写。"
+    private func reload() {
+        guard SharedStore.container != nil, let list = VoiceScheme.loadIfOpen() else {
+            error = "无法读取共享方案，请确认应用有权限访问 App Group。"
+            return
+        }
+        schemes = list
+        if selected == nil, let first = list.first { selection = first.id.uuidString }
+    }
+
+    private func play(_ scheme: VoiceScheme) {
+        let id = scheme.providerIdentifier
+        guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: {
+            $0.identifier == id || $0.identifier.hasSuffix("." + id)
+        }) else {
+            error = "系统正在更新声音列表，请稍后再试听。"
+            return
+        }
+        preview.stopSpeaking(at: .immediate)
+        let phrase = AVSpeechUtterance(string: NewSchemeView.sample)
+        phrase.voice = voice
+        preview.speak(phrase)
+    }
+}
+
+struct BoostSlider: View {
+    @Binding var value: Double
+
+    var body: some View {
+        HStack {
+            Slider(value: $value, in: VoiceScheme.boostRange, step: 0.1) { Text("语速加倍") }
+                .accessibilityLabel("语速加倍")
+                .accessibilityValue(Text("\(value.formatted()) 倍"))
+            Text("\(value.formatted()) 倍").monospacedDigit().accessibilityHidden(true)
         }
     }
 }

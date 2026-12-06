@@ -140,6 +140,26 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     @discardableResult
     public static func save(_ list: [VoiceScheme]) -> Bool { SharedStore.write(list, file) }
 
+    enum CreationError: String, LocalizedError {
+        case unreadable = "无法读取共享方案，请重试。"
+        case emptyName = "请输入方案名称。"
+        case duplicateName = "已有同名方案，请换一个名称。"
+        case writeFailed = "方案保存失败，请检查共享方案是否可写。"
+        var errorDescription: String? { rawValue }
+    }
+
+    /// Append to the latest list so changing an existing scheme's speed survives creating another one.
+    static func add(_ scheme: VoiceScheme) throws -> [VoiceScheme] {
+        guard var list = loadIfOpen() else { throw CreationError.unreadable }
+        var new = scheme
+        new.name = new.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.name.isEmpty else { throw CreationError.emptyName }
+        guard !list.contains(where: { $0.name == new.name }) else { throw CreationError.duplicateName }
+        list.append(new)
+        guard save(list) else { throw CreationError.writeFailed }
+        return list
+    }
+
     static func saveBoost(_ value: Double, for id: UUID) -> Bool {
         guard boostRange.contains(value), var list = loadIfOpen(),
               let i = list.firstIndex(where: { $0.id == id }) else { return false }
