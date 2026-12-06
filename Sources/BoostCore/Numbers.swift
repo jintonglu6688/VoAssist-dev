@@ -25,7 +25,7 @@ public enum Numbers {
         let s = halfWidth(text)
         let style: Style
         if LanguageRuns.isChinese(language) {
-            style = .chinese(traditional: language.hasPrefix("zh-TW") || language.hasPrefix("zh-HK") || language.hasPrefix("yue"))
+            style = .chinese(for: language)
         } else if language.hasPrefix("en") {
             style = .english
         } else {
@@ -107,6 +107,10 @@ public enum Numbers {
     enum Style {
         case chinese(traditional: Bool)
         case english
+
+        static func chinese(for language: String) -> Self {
+            .chinese(traditional: language.hasPrefix("zh-TW") || language.hasPrefix("zh-HK") || language.hasPrefix("yue"))
+        }
 
         var point: String {
             switch self {

@@ -58,6 +58,31 @@ final class NumbersTests: XCTestCase {
         XCTAssertEqual(zh("-1.5", .digits, "zh-HK"), "負一點五")
     }
 
+    #if os(macOS)
+    func testVoiceOverMarksEachPartOfADecimalAsDigits() {
+        func digits(_ s: String) -> String { "<say-as interpret-as=\"digits\">\(s)</say-as>" }
+        func plan(_ body: String, _ mode: NumberReading, rules: [ReadingRule] = [], voice: VoiceEntry = .tingting) -> ApplePlan {
+            var scheme = VoiceScheme(name: "test", main: voice, secondary: nil)
+            scheme.numbers = mode
+            return ApplePlanner.plan("<speak>\(body)</speak>", scheme: scheme, rules: RuleBook(rules), map: .measured)
+        }
+        let slider = "\(digits("0")).\(digits("6")) 倍 英文语速 滑块"
+        let version = "\(digits("3")).\(digits("5")).\(digits("7"))"
+        let fraction = "-\(digits("12")).\(digits("05"))%"
+        XCTAssertEqual(plan(slider, .digits), plan("0.6 倍 英文语速 滑块", .digits))
+        XCTAssertEqual(plan(version, .digits), plan("3.5.7", .digits))
+        XCTAssertEqual(plan(fraction, .values), plan("-12.05%", .values))
+        XCTAssertEqual(plan("3.\(digits("5")).7", .digits), plan("3.5.7", .digits))
+        XCTAssertEqual(plan(version, .digits, rules: [ReadingRule(find: "3.5.7", replace: "测试版本")]).pieces.first?.text, "测试版本")
+        XCTAssertEqual(plan(version, .system).pieces.first?.text, "3点5点7")
+        XCTAssertEqual(plan(version, .system, voice: .sinji).pieces.first?.text, "3點5點7")
+        let pause = "\(digits("3")).<break time=\"60ms\"/>\(digits("5"))"
+        XCTAssertEqual(plan(pause, .system).ssml, "<speak>\(pause)</speak>")
+        XCTAssertEqual(plan("\(digits("3")). \(digits("5"))", .system).pieces.first?.text, "3. 5")
+        XCTAssertEqual(plan(version, .system, voice: .samantha).ssml, "<speak>\(version)</speak>")
+    }
+    #endif
+
     func testEnglish() {
         XCTAssertEqual(en("1234"), "one thousand two hundred thirty-four")
         XCTAssertEqual(en("2024 and 1000000 and 0"), "two thousand twenty-four and one million and zero")

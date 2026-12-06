@@ -119,8 +119,38 @@ public enum ApplePlanner {
         switchPause(after: String(part.reversed().drop { closers.contains($0) || $0.isWhitespace }.reversed()), speed: speed)
     }
 
+    #if os(macOS)
+    private static let dottedDigits: NSRegularExpression = {
+        let group = #"(?:<say-as\s+interpret-as\s*=\s*(?:"digits"|'digits')\s*>[0-9]+</say-as\s*>|[0-9]++)"#
+        return try! NSRegularExpression(pattern: "(?<![0-9])" + group + "(?:\\." + group + ")+")
+    }()
+
+    // Mac VoiceOver can wrap each group of digits separately, leaving decimal and version dots as punctuation.
+    private static func joinMarkedDecimals(_ ssml: String, scheme: VoiceScheme) -> String {
+        guard LanguageRuns.isChinese(scheme.language), ssml.contains("<say-as"), ssml.contains(".") else { return ssml }
+        let result = NSMutableString(string: ssml)
+        for match in dottedDigits.matches(in: ssml, range: NSRange(ssml.startIndex..., in: ssml)).reversed() {
+            let number = result.substring(with: match.range)
+            guard number.contains("<") else { continue }
+            let replacement: String
+            if scheme.numbers == .system {
+                // Keep the system's digit instructions and give the separator its spoken name.
+                replacement = number.replacingOccurrences(of: ".", with: Numbers.Style.chinese(for: scheme.language).point)
+            } else {
+                // Let reading rules and the scheme's number mode see the whole number, including its fraction.
+                replacement = number.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            }
+            result.replaceCharacters(in: match.range, with: replacement)
+        }
+        return result as String
+    }
+    #endif
+
     /// `ssml` is VoiceOver's request (or our own for a preview). `cutAt`: where else the pieces are cut.
     public static func plan(_ ssml: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap, cutAt: PieceCut = .none) -> ApplePlan {
+        #if os(macOS)
+        let ssml = joinMarkedDecimals(ssml, scheme: scheme)
+        #endif
         let ns = ssml as NSString
         let re = try! NSRegularExpression(pattern: "<[^>]*>|[^<]+")
         var out = ""
