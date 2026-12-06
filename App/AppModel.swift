@@ -48,50 +48,6 @@ final class PCMPlayer {
     }
 }
 
-extension UTType {
-    /// A shared file of schemes and rules (declared in the app's Info.plist).
-    static let voassist = UTType(exportedAs: "com.zdyi.voassist.share")
-}
-
-/// What the "分享与导入" section exports.
-enum ExportKind: String, CaseIterable, Identifiable {
-    case all = "方案和规则"
-    case schemes = "只导出方案"
-    case rules = "只导出规则"
-    var id: String { rawValue }
-}
-
-/// A share file, written when the share sheet asks for it.
-struct ShareFile: Transferable {
-    let text: String
-    let name: String
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .voassist) { file in
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(file.name).appendingPathExtension("voassist")
-            try Data(file.text.utf8).write(to: url, options: .atomic)
-            return SentTransferredFile(url)
-        }
-    }
-}
-
-/// The diagnostic log as a text file (see `AppModel.diagnosticText`), put together when the share sheet asks for it.
-struct DiagnosticFile: Transferable {
-    let model: AppModel
-
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: .plainText) { file in
-            let text = await file.model.diagnosticText()
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.dateFormat = "yyyyMMdd-HHmm"
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("旁白助手日志-\(f.string(from: Date())).txt")
-            try Data(text.utf8).write(to: url, options: .atomic)
-            return SentTransferredFile(url)
-        }
-    }
-}
-
 /// How a preview is read.
 enum PreviewMode {
     /// The scheme as VoiceOver will read it.
@@ -344,8 +300,7 @@ final class AppModel: ObservableObject {
     }
 
     func exportFile(_ kind: ExportKind) -> ShareFile {
-        let name = kind == .rules ? "旁白助手规则" : (kind == .schemes ? "旁白助手方案" : "旁白助手方案和规则")
-        return ShareFile(text: exportText(kind), name: name)
+        ShareFile(text: exportText(kind), name: kind.fileName)
     }
 
     /// Imports shared text; returns what happened, for the user.
@@ -385,7 +340,7 @@ final class AppModel: ObservableObject {
         settings.logSpeech = false
     }
 
-    func diagnosticFile() -> DiagnosticFile { DiagnosticFile(model: self) }
+    func diagnosticFile() -> DiagnosticFile { DiagnosticFile { await self.diagnosticText() } }
 
     /// The whole log: this phone, the app and its settings, then what the voice extension recorded.
     func diagnosticText() async -> String {

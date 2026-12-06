@@ -338,7 +338,11 @@ public struct ShareBundle: Codable, Equatable {
         for var s in self.schemes ?? [] where VoiceEntry.isWrappable(s.main.id) {
             s.id = UUID()
             s = s.clamped()
+            #if os(macOS)
+            let taken = Set(outSchemes.map(\.name))
+            #else
             let taken = Set(outSchemes.filter { $0.language == s.language }.map(\.name))
+            #endif
             if taken.contains(s.name) {
                 var n = 2
                 while taken.contains("\(s.name)（\(n)）") { n += 1 }

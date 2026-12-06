@@ -563,6 +563,52 @@ final class SharedFileTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), damaged)
     }
 
+    #if os(macOS)
+    func testMacFileImportMapsInstalledVoicesAndPreservesExistingData() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer { SharedStore.testContainer = nil; try? FileManager.default.removeItem(at: dir) }
+        let preset = VoiceScheme.defaultTingting
+        var phone = preset
+        phone.main.id = "com.apple.voice.super-compact.zh-CN.Tingting"
+        phone.secondary?.id = "com.apple.voice.super-compact.en-US.Samantha"
+        phone.secondaryBoost = 0.8
+        phone.secondaryGainDB = -3
+        let rule = ReadingRule(find: "Mac", replace: "电脑", ignoreCase: true, wholeWord: true)
+        let bundle = ShareBundle(schemes: [phone], rules: [rule])
+        let voices: [VoiceEntry] = [.tingting, .samantha]
+        let result = try XCTUnwrap(ShareBundle.parse(bundle.text())).importOnMac(voices: voices)
+        XCTAssertEqual(result.merged.addedSchemes, 1)
+        XCTAssertEqual(result.merged.addedRules, 1)
+        XCTAssertEqual(result.missing, [])
+        let imported = try XCTUnwrap(VoiceScheme.load().last)
+        XCTAssertEqual(VoiceScheme.load().first, preset)
+        XCTAssertNotEqual(imported.id, preset.id)
+        XCTAssertEqual(imported.name, preset.name + "（2）")
+        XCTAssertEqual(imported.main, .tingting)
+        XCTAssertEqual(imported.secondary, .samantha)
+        XCTAssertNil(imported.secondaryGainDB)
+        XCTAssertEqual(imported.secondaryBoost, 0.8)
+        XCTAssertEqual(RuleBook.shared().apply("Mac macOS"), "电脑 macOS")
+
+        let portable = try XCTUnwrap(ShareBundle.parse(ShareBundle(schemes: [imported], rules: nil).portableText()))
+        XCTAssertEqual(portable.schemes?.first?.main.id, phone.main.id)
+        XCTAssertEqual(portable.schemes?.first?.secondary?.id, phone.secondary?.id)
+        XCTAssertEqual(portable.schemes?.first?.secondaryBoost, 0.8)
+
+        let again = try ShareBundle(schemes: nil, rules: [rule]).importOnMac(voices: [])
+        XCTAssertEqual(again.merged.skippedRules, 1)
+        let before = VoiceScheme.load()
+        let bad = ReadingRule(find: "(", replace: "", regex: true)
+        XCTAssertThrowsError(try ShareBundle(schemes: [phone], rules: [bad]).importOnMac(voices: voices))
+        XCTAssertEqual(VoiceScheme.load(), before)
+        XCTAssertEqual(RuleBook.loadRules().count, 1)
+        let missing = try ShareBundle(schemes: [phone], rules: nil).importOnMac(voices: [.tingting])
+        XCTAssertEqual(missing.missing, [VoiceEntry.samantha.name])
+    }
+    #endif
+
     func testRuleDraftValidationAndConcurrentEdits() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

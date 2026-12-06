@@ -25,6 +25,7 @@ private struct MacSettings: View {
     @State private var editing: SchemeDraft?
     @State private var showingRules = false
     @State private var showingHelp = false
+    @State private var showingShare = false
     @State private var error: String?
     @State private var preview = AVSpeechSynthesizer()
 
@@ -79,6 +80,7 @@ private struct MacSettings: View {
                 preview.stopSpeaking(at: .immediate)
                 showingRules = true
             }
+            Button("分享与导入…") { showingShare = true }
             Button("使用说明与诊断…") { showingHelp = true }
             Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
                 .font(.callout)
@@ -95,6 +97,13 @@ private struct MacSettings: View {
         }
         .task(id: schemes.map { [$0.id.uuidString, $0.main.id, $0.secondary?.id ?? "", String($0.balanceVolume)] }) {
             await calibrate()
+        }
+        .sheet(isPresented: $showingShare) { MacShareView(didImport: imported) }
+        .onOpenURL { url in
+            Task { @MainActor in
+                do { error = try await MacShareView.apply(MacShareView.read(url), didImport: imported) }
+                catch { self.error = error.localizedDescription }
+            }
         }
         .sheet(isPresented: $showingHelp) { MacHelpView() }
         .onDisappear { preview.stopSpeaking(at: .immediate) }
@@ -120,6 +129,13 @@ private struct MacSettings: View {
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
+    }
+
+    private func imported(_ addedSchemes: Int) {
+        if addedSchemes > 0 {
+            reload()
+            AVSpeechSynthesisProviderVoice.updateSpeechVoices()
+        }
     }
 
     private func move(_ scheme: VoiceScheme, by offset: Int) {

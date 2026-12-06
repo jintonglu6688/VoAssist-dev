@@ -29,6 +29,9 @@ struct MacHelpView: View {
                     Text("日志保存在本机，一小时后自动停止。默认只记录朗读字数。").font(.callout)
                     HStack {
                         Button("保存日志…") { Task { await saveReport() } }
+                        ShareLink(item: DiagnosticFile { try await Self.report() }, preview: SharePreview("旁白助手日志")) {
+                            Text("分享日志")
+                        }
                         Button("清空日志") {
                             busy = true
                             ExtensionProbe.clearDiagnosticLog { ok in
@@ -70,12 +73,22 @@ struct MacHelpView: View {
         guard await panel.begin() == .OK, let url = panel.url else { return }
         busy = true
         defer { busy = false }
-        guard let log = await ExtensionProbe.diagnosticLog() else { message = "无法读取语音扩展日志。"; return }
+        do {
+            let text = try await Self.report()
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        } catch { message = error.localizedDescription }
+    }
+
+    @MainActor private static func report() async throws -> String {
+        guard let log = await ExtensionProbe.diagnosticLog() else {
+            throw NSError(domain: "VoAssist.Diagnostics", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法读取语音扩展日志。"])
+        }
+        let settings = BoostSettings.load()
         let rules = RuleBook.loadRules()
         let voices = await withCheckedContinuation { continuation in
             ExtensionProbe.usableVoices { continuation.resume(returning: $0 ?? []) }
         }
-        let report = [
+        return [
             "旁白助手日志，\(Date().formatted())",
             DiagnosticLog.processDescription,
             "旁白：\(NSWorkspace.shared.isVoiceOverEnabled ? "开" : "关")；记录朗读内容：\(settings.isLogging() && settings.logSpeech ? "开" : "关")",
@@ -85,7 +98,5 @@ struct MacHelpView: View {
             ShareBundle(schemes: VoiceScheme.load(), rules: nil).text(),
             log.isEmpty ? "（没有记录）" : log
         ].joined(separator: "\n")
-        do { try report.write(to: url, atomically: true, encoding: .utf8) }
-        catch { message = error.localizedDescription }
     }
 }

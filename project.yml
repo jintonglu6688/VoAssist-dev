@@ -19,7 +19,7 @@ settings:
     HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/CSonic/include
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "37"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "38"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -46,12 +46,12 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDocumentTypes:
+        CFBundleDocumentTypes: &voiceDocuments
           - CFBundleTypeName: 旁白助手方案
             LSHandlerRank: Owner
             LSItemContentTypes:
               - com.zdyi.voassist.share
-        UTExportedTypeDeclarations:
+        UTExportedTypeDeclarations: &voiceFileTypes
           - UTTypeIdentifier: com.zdyi.voassist.share
             UTTypeDescription: 旁白助手方案
             UTTypeConformsTo:
@@ -120,6 +120,8 @@ targets:
       - Mac/VoAssistMacApp.swift
       - Mac/SchemeEditor.swift
       - App/Languages.swift
+      - App/ShareFormat.swift
+      - Mac/MacShareView.swift
       - Mac/DraftPreview.swift
       - Mac/ReadingRulesView.swift
       - Mac/MacHelpView.swift
@@ -128,6 +130,11 @@ targets:
       - Sources/CSonic/sonic.c
       - path: Sources/CSonic/LICENSE
         buildPhase: resources
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDocumentTypes: *voiceDocuments
+        UTExportedTypeDeclarations: *voiceFileTypes
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac
