@@ -2,6 +2,8 @@
 
 让 iOS 旁白（VoiceOver）用**系统自带的苹果声音**读得更顺心：语速加倍、中英双语、朗读修正、数字读法，方案可以分享给别人。不带任何第三方语音库。
 
+原生 Mac 开发版已接入“婷婷+Samantha”双语方案和 1–6 倍加速。[Mac 版的使用与编译](#原生-mac-开发版)
+
 > VoAssist is an iOS speech synthesis extension (`AVSpeechSynthesisProviderAudioUnit`) for VoiceOver users. Inside the extension it reads with Apple's own built-in voices and adds what VoiceOver lacks: a Sonic speed boost (the same version NVDA uses), Chinese/English reading with a second voice, user reading rules, number reading and shareable voice schemes. The documentation is in Chinese.
 
 ## 功能
@@ -71,6 +73,14 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 
 在 Mac 上试听处理效果、真机调试、发布 TestFlight 的命令都在[开发笔记](docs/开发笔记.md#命令)里。
 
+## 原生 Mac 开发版
+
+1. 打开 Mac 版旁白助手，用“语速加倍”滑块调整倍率，可点“试听当前方案”听效果。键盘或旁白均可调节滑块。
+2. 在“旁白实用工具 → 语音”里为中文选择“婷婷+Samantha”。普通话、台湾国语和粤语列表各有一个条目。声音列表刷新可能需要片刻。
+3. 倍率由扩展在下一条请求时读取。关闭设置窗口后，系统仍可使用该声音。当前 Mac 界面提供一个固定方案，iOS 版另有自定义方案和规则编辑功能。
+
+用 `xcodegen generate` 生成同一个工程，选择 **VoAssistMac** scheme 和 **My Mac**，为 Mac 宿主、语音扩展、语音服务选择同一个 Apple Development 团队后构建。Mac App Group 按签名团队派生，不需要修改 iOS 标识。部署目标为 macOS 13，本地系统集成测试环境为 Apple 芯片、macOS 26.7.3。[Mac 平台开发笔记](docs/开发笔记.md#原生-macos)
+
 ## 目录
 
 | 路径 | 内容 |
@@ -78,6 +88,7 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 | `Sources/BoostCore/` | 平台无关的核心：SSML 改写（`ApplePlan.swift`）、Sonic 封装、静音裁剪、语速换算、中英分段、修正规则、数字读法（`Numbers.swift`）、语音方案与分享格式、响度测量、共享设置、系统声音驱动（`SystemVoice` / `BoostSynthesis`）、扩展的播放缓冲（`AudioRing`）与它的实时模拟（`PlaybackCheck`） |
 | `Sources/CSonic/` | Sonic 原版 C 代码（NVDA 同一版本）和它的 Apache 2.0 许可证 |
 | `Extension/` | 语音扩展本体（AU、合成线程和合成器组、iOS 27 以前挡掉合成器播报的 `AnnouncementGuard`） |
+| `Mac/` | 原生 Mac 设置窗口、扩展与本地沙盒语音服务的通信 |
 | `App/` | 宿主 App：方案管理、规则管理、分享与导入、试听、诊断日志；开发用的测试工具（`-autotest`、`-latency`、`-focusTest`、`-interruptTest` 等，见开发笔记） |
 | `Sources/render-samples/` | Mac 命令行工具：用 Mac 的系统声音跑同一条处理链，输出 WAV |
 | `Tests/BoostCoreTests/` | 单元测试 |

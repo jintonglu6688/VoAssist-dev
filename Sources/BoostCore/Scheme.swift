@@ -92,7 +92,11 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
 
     // MARK: identifiers
 
+    #if os(macOS)
+    public static let providerPrefix = "com.zdyi.voassist.mac.s."
+    #else
     public static let providerPrefix = "com.zdyi.voassist.s."
+    #endif
 
     public var providerIdentifier: String { VoiceScheme.providerPrefix + id.uuidString }
 
@@ -135,6 +139,13 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
 
     @discardableResult
     public static func save(_ list: [VoiceScheme]) -> Bool { SharedStore.write(list, file) }
+
+    static func saveBoost(_ value: Double, for id: UUID) -> Bool {
+        guard boostRange.contains(value), var list = loadIfOpen(),
+              let i = list.firstIndex(where: { $0.id == id }) else { return false }
+        list[i].boost = value
+        return save(list)
+    }
 
     private static let lock = NSLock()
     private static var cache: (Date?, Bool, [VoiceScheme])?

@@ -5,8 +5,13 @@ func fourCC(_ s: String) -> FourCharCode { s.utf8.reduce(0) { $0 << 8 | FourChar
 
 /// The voice extension's audio component (project.yml: AudioComponents type/subtype/manufacturer).
 let extensionComponent = AudioComponentDescription(
-    componentType: fourCC("ausp"), componentSubType: fourCC("VoAs"), componentManufacturer: fourCC("Zdyi"),
+    componentType: fourCC("ausp"), componentSubType: extensionSubtype, componentManufacturer: fourCC("Zdyi"),
     componentFlags: 0, componentFlagsMask: 0)
+#if os(macOS)
+private let extensionSubtype = fourCC("VoMc")
+#else
+private let extensionSubtype = fourCC("VoAs")
+#endif
 
 extension ExtensionProbe {
     /// The Apple voices the voice extension can use (see `UsableVoices`), from its state; nil if it cannot be loaded yet.
@@ -47,7 +52,9 @@ extension ExtensionProbe {
 /// The app's proxy sends a speech request without waiting for it; VoiceOver pulls only once it has returned, and before
 /// iOS 27 the extension answers a pull with nothing coming with "complete". So a probe there gives it a moment first.
 func waitAsVoiceOverDoes() {
+    #if os(iOS)
     if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 27 { Thread.sleep(forTimeInterval: 0.3) }
+    #endif
 }
 
 /// Drives the real voice extension the way the system does (loaded out of process, a speech request, then render calls)
@@ -71,7 +78,7 @@ enum ExtensionProbe {
             guard let au = au else {
                 let e = error as NSError?
                 r.lines.append("加载扩展失败（\(e?.domain ?? "") \(e?.code ?? 0)）\(e?.localizedDescription ?? "")")
-                if !listed { r.lines.append("刚安装时请等半分钟或重启一次手机。") }
+                if !listed { r.lines.append("刚安装时请稍候，再打开一次旁白助手。") }
                 completion(r)
                 return
             }
@@ -132,7 +139,7 @@ enum ExtensionProbe {
             waitAsVoiceOverDoes()
             var complete = false
             let maxFrames = Int(format.sampleRate * 30)
-            while out.count < maxFrames {
+            while out.count < maxFrames && Date().timeIntervalSince(t0) < 30 {
                 let played = Double(lead + out.count) / format.sampleRate
                 let elapsed = Date().timeIntervalSince(t0) * (out.isEmpty ? 1 : 8)
                 if played > elapsed { Thread.sleep(forTimeInterval: min(played - elapsed, 0.02)) }
@@ -171,11 +178,14 @@ enum ExtensionProbe {
             }
             r.lines.append(String(format: "%@：%.2f 秒语音，首个声音前的静音 %d ms%@", label,
                                   Double(speech.count) / format.sampleRate, firstMs, complete ? "" : "（未收到结束标记）"))
+            #if os(macOS)
+            guard complete else { return }
+            #endif
             if i == 1 {
                 r.samples = speech
                 r.ok = true
             }
         }
-        r.lines.append("成功：扩展在自己的进程里调用系统声音正常（\(pv.name)）")
+        if r.ok { r.lines.append("成功：扩展返回了完整语音（\(pv.name)）") }
     }
 }

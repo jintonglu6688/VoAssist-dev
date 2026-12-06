@@ -113,6 +113,23 @@ public final class AudioRing {
         }
     }
 
+    /// Transfer exactly the produced samples to a remote audio unit. Cancellation or the end of audio wakes the reader.
+    func takeForTransfer(gen g: Int, limit: Int) -> [Float]? {
+        precondition(limit > 0)
+        cond.lock(); defer { cond.unlock() }
+        while gen == g && head == samples.count && !done { cond.wait() }
+        guard gen == g, head < samples.count else { return nil }
+        let end = head + min(limit, samples.count - head)
+        let chunk = Array(samples[head..<end])
+        head = end
+        if head == samples.count {
+            samples.removeAll(keepingCapacity: true)
+            head = 0
+        }
+        cond.broadcast()
+        return chunk
+    }
+
     /// Waits until generation `g` has at most `seconds` of sound in hand, still to be played, or a newer request (or a
     /// cancel) replaced it; true if it had to wait. Played on in real time, the rest takes about as long as it lasts, and
     /// a reset ends the wait at once. Not on the main thread.

@@ -9,6 +9,7 @@ options:
   developmentLanguage: zh-Hans
   deploymentTarget:
     iOS: "16.0"
+    macOS: "13.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -20,7 +21,8 @@ settings:
     CURRENT_PROJECT_VERSION: "31"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1,2"
+    TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
+    VOASSIST_COMPONENT_SUBTYPE: VoAs
 targets:
   VoAssist:
     type: application
@@ -98,7 +100,7 @@ targets:
           NSExtensionAttributes:
             AudioComponents:
               - type: ausp
-                subtype: VoAs
+                subtype: $(VOASSIST_COMPONENT_SUBTYPE)
                 manufacturer: Zdyi
                 name: "旁白助手: 旁白助手"
                 description: 旁白助手 Speech Synthesizer
@@ -109,4 +111,67 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.voice
+        SKIP_INSTALL: YES
+  VoAssistMac:
+    type: application
+    platform: macOS
+    sources:
+      - Mac/VoAssistMacApp.swift
+      - App/ExtensionProbe.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+      - path: Sources/CSonic/LICENSE
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 旁白助手
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
+        ENABLE_APP_SANDBOX: YES
+    dependencies:
+      - target: VoAssistMacVoice
+        embed: true
+  VoAssistMacVoice:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Extension/BoostAudioUnit.swift
+      - Mac/SpeechService/SpeechRendering.swift
+      - Mac/MacSpeechClient.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice
+        INFOPLIST_FILE: Extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
+        ENABLE_APP_SANDBOX: YES
+        VOASSIST_COMPONENT_SUBTYPE: VoMc
+        SKIP_INSTALL: YES
+    dependencies:
+      - target: VoAssistSpeechService
+        embed: true
+  VoAssistSpeechService:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Mac/SpeechService
+        excludes: [Info.plist]
+      - Extension/SynthWorker.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+    info:
+      path: Mac/SpeechService/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        XPCService:
+          ServiceType: Application
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.speech
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
+        ENABLE_APP_SANDBOX: YES
         SKIP_INSTALL: YES

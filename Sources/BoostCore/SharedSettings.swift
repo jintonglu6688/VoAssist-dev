@@ -1,18 +1,33 @@
 import Foundation
+#if os(macOS) && !SWIFT_PACKAGE
+import Security
+#endif
 
 /// Settings shared between the host app and the voice extension: plain JSON files in the App Group container (like the
 /// open-source DECtalk voice: `UserDefaults(suiteName:)` is not reliably flushed across processes). The app writes them, the extension only reads them (on an iPhone a voice extension cannot write into the
 /// group at all, neither files nor group defaults: measured).
 public enum SharedStore {
     /// Must match `com.apple.security.application-groups` in both targets' entitlements (project.yml).
+    #if os(macOS) && !SWIFT_PACKAGE
+    // Both native targets are signed for the same team-prefixed macOS group.
+    public static let groupID: String = {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let groups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String]
+        else { return "" }
+        return groups.first ?? ""
+    }()
+    #else
     public static let groupID = "group.com.zdyi.voassist"
+    #endif
 
     /// Tests put the files in a folder of their own.
     static var testContainer: URL?
 
     /// The App Group container; nil when the entitlement is missing. The Mac tools fall back to no file at all.
     public static var container: URL? {
-        testContainer ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
+        if let testContainer { return testContainer }
+        guard !groupID.isEmpty else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
     }
 
     static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
@@ -184,11 +199,15 @@ public struct VoiceEntry: Codable, Equatable, Hashable {
         appleID.hasPrefix("com.apple.") && !appleID.contains(".speech.synthesis.voice.") // novelty voices (Bells, Bubbles ...)
     }
 
-    // The built-in ("super-compact") voices: the only kind the voice extension can use (see `UsableVoices`).
-    public static let tingting = VoiceEntry(id: "com.apple.voice.super-compact.zh-CN.Tingting", name: "婷婷", lang: "zh-CN")
-    public static let samantha = VoiceEntry(id: "com.apple.voice.super-compact.en-US.Samantha", name: "Samantha", lang: "en-US")
+    #if os(macOS)
+    private static let builtIn = "com.apple.voice.compact."
+    #else
+    private static let builtIn = "com.apple.voice.super-compact."
+    #endif
+    public static let tingting = VoiceEntry(id: builtIn + "zh-CN.Tingting", name: "婷婷", lang: "zh-CN")
+    public static let samantha = VoiceEntry(id: builtIn + "en-US.Samantha", name: "Samantha", lang: "en-US")
     /// Cantonese: the identifier says zh-HK, the language is yue-HK.
-    public static let sinji = VoiceEntry(id: "com.apple.voice.super-compact.zh-HK.Sinji", name: "善怡", lang: "yue-HK")
+    public static let sinji = VoiceEntry(id: builtIn + "zh-HK.Sinji", name: "善怡", lang: "yue-HK")
 }
 
 /// An element of a list that decodes to nil instead of failing the whole list.

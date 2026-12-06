@@ -246,7 +246,7 @@ final class ApplePlanTests: XCTestCase {
 
     func testOtherLanguageGoesToTheSecondaryVoiceInPlace() {
         let p = ApplePlanner.plan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
-        let sam = #"<voice name="com.apple.voice.super-compact.en-US.Samantha">"#
+        let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         XCTAssertEqual(p.ssml, "<speak>打开 \(sam)Safari </voice>浏览器，\(sam)Hello.</voice></speak>")
         XCTAssertEqual(p.segments, [.main, .other, .main, .other])
         // a switch without punctuation adds no pause to the voices' own soft ends; after "，" the main voice's own pause
@@ -302,7 +302,7 @@ final class ApplePlanTests: XCTestCase {
     }
 
     func testLoneCapitalIsReadAsTheLetter() {
-        let sam = #"<voice name="com.apple.voice.super-compact.en-US.Samantha">"#
+        let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         // left alone by the split: lower-cased, so not "capital C"
         XCTAssertEqual(ApplePlanner.plan("<speak>学 C 语言</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>学 \(sam)c </voice>语言</speak>")
@@ -404,7 +404,7 @@ final class ApplePlanTests: XCTestCase {
     func testChineseMarksForTheWesternVoice() {
         XCTAssertEqual(LanguageRuns.westernPunctuation("Hello，World、OK"), "Hello, World, OK")
         XCTAssertEqual(LanguageRuns.westernPunctuation("Hello"), "Hello")
-        let sam = #"<voice name="com.apple.voice.super-compact.en-US.Samantha">"#
+        let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         XCTAssertEqual(ApplePlanner.plan("<speak>Hello，World 你好，世界</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>\(sam)Hello, World </voice>你好，世界</speak>")
     }
@@ -464,6 +464,30 @@ final class ApplePlanTests: XCTestCase {
 }
 
 final class SharedFileTests: XCTestCase {
+    func testUpdatingBoostPreservesOtherSchemesAndUnreadableFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer {
+            SharedStore.testContainer = nil
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let id = VoiceScheme.defaultTingting.id
+        XCTAssertTrue(VoiceScheme.saveBoost(2, for: id))
+        let other = VoiceScheme(name: "英语", main: .samantha, secondary: nil)
+        XCTAssertTrue(VoiceScheme.save(VoiceScheme.load() + [other]))
+        XCTAssertTrue(VoiceScheme.saveBoost(3, for: id))
+        XCTAssertFalse(VoiceScheme.saveBoost(7, for: id))
+        XCTAssertEqual(VoiceScheme.shared().map(\.boost), [3, 1])
+        XCTAssertEqual(VoiceScheme.load().last, other)
+
+        let file = dir.appendingPathComponent("schemes.json")
+        let damaged = Data("{".utf8)
+        try damaged.write(to: file)
+        XCTAssertFalse(VoiceScheme.saveBoost(2, for: id))
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
     /// After a restart the shared files are there but closed until the first unlock (data protection), and VoiceOver
     /// reads the lock screen meanwhile: what the extension got then must not stick once they open (the boost was lost
     /// until the scheme was changed).

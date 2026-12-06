@@ -241,6 +241,25 @@ final class PlanTests: XCTestCase {
 }
 
 final class AudioRingTests: XCTestCase {
+    func testTransferPreservesLastPartialChunkAndWakesOnCancellation() {
+        let ring = AudioRing()
+        let gen = ring.reset(producing: true)
+        ring.append([1, 2, 3], gen: gen)
+        ring.finish(gen: gen)
+        XCTAssertEqual(ring.takeForTransfer(gen: gen, limit: 2), [1, 2])
+        XCTAssertEqual(ring.takeForTransfer(gen: gen, limit: 2), [3])
+        XCTAssertNil(ring.takeForTransfer(gen: gen, limit: 2))
+
+        let waiting = ring.reset(producing: true)
+        let stopped = expectation(description: "cancel ends a waiting transfer")
+        DispatchQueue.global().async {
+            XCTAssertNil(ring.takeForTransfer(gen: waiting, limit: 2))
+            stopped.fulfill()
+        }
+        ring.reset()
+        wait(for: [stopped], timeout: 1)
+    }
+
     private let ms = sr / 1000
 
     private func pull(_ r: AudioRing, _ n: Int) -> ([Float], Bool) {
