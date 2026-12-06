@@ -13,6 +13,7 @@ struct NewSchemeView: View {
     @State private var main: VoiceEntry?
     @State private var secondary: VoiceEntry?
     @State private var boost = 1.0
+    @State private var englishBoost = 1.0
     @State private var loading = true
     @State private var previewing = false
     @State private var previewTask: Task<Void, Never>?
@@ -23,6 +24,7 @@ struct NewSchemeView: View {
         guard let main, let secondary else { return nil }
         var scheme = VoiceScheme(name: name, main: main, secondary: secondary)
         scheme.boost = boost
+        scheme.secondaryBoost = englishBoost
         return scheme
     }
 
@@ -40,7 +42,8 @@ struct NewSchemeView: View {
                     Text("未能取得可用的中文和英文声音。")
                     Button("重新读取声音") { loadVoices() }
                 }
-                BoostSlider(value: $boost)
+                BoostSlider(title: "中文语速", value: $boost)
+                BoostSlider(title: "英文语速", value: $englishBoost)
             }
             HStack {
                 Button(previewing ? "正在合成…" : "试听此方案") { if let draft { play(draft) } }
@@ -64,6 +67,7 @@ struct NewSchemeView: View {
         .onChange(of: main) { _ in stopPreview() }
         .onChange(of: secondary) { _ in stopPreview() }
         .onChange(of: boost) { _ in stopPreview() }
+        .onChange(of: englishBoost) { _ in stopPreview() }
         .onDisappear { stopPreview() }
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }

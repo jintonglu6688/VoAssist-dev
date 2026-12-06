@@ -10,8 +10,10 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     public var main: VoiceEntry
     /// Reads the other language: English inside a Chinese main voice's text, Chinese inside any other. nil = none.
     public var secondary: VoiceEntry?
-    /// Speed-up on top of VoiceOver's rate, done by Sonic as in NVDA's rate boost, 1...6.
+    /// Playback multiplier on top of VoiceOver's rate, applied by Sonic.
     public var boost = 1.0
+    /// Independent playback multiplier of the Mac secondary voice. Older schemes used `boost` for both voices.
+    public var secondaryBoost: Double?
     /// The secondary voice's speed relative to the main one, 0.5...2.
     public var secondaryRate = 1.0
     /// Match the secondary voice's loudness to the main one's (on unless the user turns it off).
@@ -23,7 +25,11 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     /// How numbers are read (see `NumberReading`).
     public var numbers = NumberReading.system
 
+    #if os(macOS)
+    public static let boostRange = 0.5...6.0
+    #else
     public static let boostRange = 1.0...6.0
+    #endif
     public static let secondaryRateRange = 0.5...2.0
     public static let maxBalanceDB = 12.0
 
@@ -34,7 +40,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         self.secondary = secondary
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, main, secondary, boost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers }
+    enum CodingKeys: String, CodingKey { case id, name, main, secondary, boost, secondaryBoost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -43,6 +49,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? main.name
         secondary = try c.decodeIfPresent(VoiceEntry.self, forKey: .secondary)
         boost = try c.decodeIfPresent(Double.self, forKey: .boost) ?? 1
+        secondaryBoost = try c.decodeIfPresent(Double.self, forKey: .secondaryBoost)
         secondaryRate = try c.decodeIfPresent(Double.self, forKey: .secondaryRate) ?? 1
         balanceVolume = try c.decodeIfPresent(Bool.self, forKey: .balanceVolume) ?? true
         secondaryGainDB = try c.decodeIfPresent(Double.self, forKey: .secondaryGainDB)
@@ -84,6 +91,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     public func clamped() -> VoiceScheme {
         var s = self
         s.boost = min(max(boost, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound)
+        s.secondaryBoost = secondaryBoost.map { min(max($0, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound) }
         s.secondaryRate = min(max(secondaryRate, VoiceScheme.secondaryRateRange.lowerBound), VoiceScheme.secondaryRateRange.upperBound)
         // only Apple's own voices, for the secondary one too (a provider voice, ours above all, would call back into one)
         if let o = s.secondary, !VoiceEntry.isWrappable(o.id) { s.secondary = nil }
@@ -160,10 +168,21 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         return list
     }
 
-    static func saveBoost(_ value: Double, for id: UUID) -> Bool {
+    func boost(for voice: RunVoice) -> Double {
+        voice == .other ? (secondaryBoost ?? boost) : boost
+    }
+
+    static func saveBoost(_ value: Double, for id: UUID, voice: RunVoice = .main) -> Bool {
         guard boostRange.contains(value), var list = loadIfOpen(),
               let i = list.firstIndex(where: { $0.id == id }) else { return false }
-        list[i].boost = value
+        switch voice {
+        case .main:
+            if list[i].secondary != nil { list[i].secondaryBoost = list[i].boost(for: .other) }
+            list[i].boost = value
+        case .other:
+            guard list[i].secondary != nil else { return false }
+            list[i].secondaryBoost = value
+        }
         return save(list)
     }
 

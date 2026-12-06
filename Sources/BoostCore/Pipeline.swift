@@ -6,15 +6,26 @@ import Foundation
 /// point that fast listeners cannot follow, while Sonic stays smooth to 6x and more.
 public final class SegmentProcessor {
     private let trimmer: Trimmer?
-    private let sonic: Sonic?
+    private var sonic: Sonic?
+    private let sampleRate: Int
+    private(set) var stretch = 1.0
     private let gain: Float
 
     /// `trimEdges` drops leading/trailing silence; inner pauses are kept as the voice made them (nil `innerGapMs`).
     public init(sampleRate: Int, stretch: Double, trimLeading: Bool, trimTrailing: Bool, innerGapMs: Int? = nil,
                 gain: Float = 1) {
         trimmer = Trimmer(sampleRate: sampleRate, innerGapMs: innerGapMs, trimLeading: trimLeading, trimTrailing: trimTrailing)
-        sonic = stretch > 1.01 ? Sonic(speed: Float(stretch), sampleRate: sampleRate) : nil
         self.gain = gain
+        self.sampleRate = sampleRate
+        beginStretch(at: stretch)
+    }
+
+    /// Called before the first samples, or after endStretch has emitted the preceding voice's buffered audio.
+    func beginStretch(at speed: Double) {
+        let speed = speed.isFinite && speed >= 0.5 ? speed : 1
+        guard speed != stretch else { return }
+        stretch = speed
+        sonic = abs(speed - 1) > 0.01 ? Sonic(speed: Float(speed), sampleRate: sampleRate) : nil
     }
 
     /// The old interface (whole-utterance trimming with capped inner pauses), for the tools.

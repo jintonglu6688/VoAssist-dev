@@ -42,13 +42,10 @@ private struct MacSettings: View {
             }
             if let selected {
                 Text([selected.main.name, selected.secondary?.name].compactMap { $0 }.joined(separator: " + "))
-                BoostSlider(value: Binding(get: { selected.boost }, set: { value in
-                    if VoiceScheme.saveBoost(value, for: selected.id) {
-                        reload()
-                    } else {
-                        error = "语速保存失败，请检查共享方案是否可写。"
-                    }
-                }))
+                BoostSlider(title: "中文语速", value: rateBinding(selected, .main))
+                if selected.secondary != nil {
+                    BoostSlider(title: "英文语速", value: rateBinding(selected, .other))
+                }
                 Button("试听当前方案") { play(selected) }
             }
             Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
@@ -78,6 +75,16 @@ private struct MacSettings: View {
         } message: { Text(error ?? "") }
     }
 
+    private func rateBinding(_ scheme: VoiceScheme, _ voice: RunVoice) -> Binding<Double> {
+        Binding(get: { scheme.boost(for: voice) }, set: { value in
+            if VoiceScheme.saveBoost(value, for: scheme.id, voice: voice) {
+                reload()
+            } else {
+                error = "语速保存失败，请检查共享方案是否可写。"
+            }
+        })
+    }
+
     private func reload() {
         guard SharedStore.container != nil, let list = VoiceScheme.loadIfOpen() else {
             error = "无法读取共享方案，请确认应用有权限访问 App Group。"
@@ -103,12 +110,13 @@ private struct MacSettings: View {
 }
 
 struct BoostSlider: View {
+    let title: String
     @Binding var value: Double
 
     var body: some View {
         HStack {
-            Slider(value: $value, in: VoiceScheme.boostRange, step: 0.1) { Text("语速加倍") }
-                .accessibilityLabel("语速加倍")
+            Slider(value: $value, in: VoiceScheme.boostRange, step: 0.1) { Text(title) }
+                .accessibilityLabel(Text(title))
                 .accessibilityValue(Text("\(value.formatted()) 倍"))
             Text("\(value.formatted()) 倍").monospacedDigit().accessibilityHidden(true)
         }

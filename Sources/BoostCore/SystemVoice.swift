@@ -536,6 +536,9 @@ extension BoostSynthesis {
         let pitch = SSML.parse(ssml).pitch
         for (i, piece) in plan.pieces.enumerated() {
             let other = piece.voice == .other && otherVoice != nil
+            #if os(macOS)
+            proc.beginStretch(at: scheme.boost(for: other ? .other : .main))
+            #endif
             let synth = other ? otherSynth : mainSynth
             let voice = other ? otherVoice! : mainVoice
             // a voice its synthesizer has not read yet takes ~250 ms longer to start: no waiting for that one
@@ -573,7 +576,7 @@ extension BoostSynthesis {
         emit(proc.finish())
         // two requests played back to back apart a little, as in `run`
         if plan.hasText && !plan.keepTrailing {
-            emit([Float](repeating: 0, count: Int(0.1 / max(plan.speed * scheme.boost, 1) * Double(sr))))
+            emit([Float](repeating: 0, count: Int(0.1 / max(plan.speed * proc.stretch, 1) * Double(sr))))
         }
         return .ok
     }

@@ -180,6 +180,17 @@ final class TrimmerTests: XCTestCase {
 }
 
 final class StretchSwitchTests: XCTestCase {
+    func testIndependentSpeedsAcrossVoiceChanges() {
+        let tone = sine(200, 1)
+        let p = SegmentProcessor(sampleRate: sr, stretch: 2, trimLeading: true, trimTrailing: true)
+        for speed in [2.0, 0.8, 1.0, 2.0] {
+            p.beginStretch(at: speed)
+            let output = p.push(tone) + p.endStretch(capMs: 0)
+            XCTAssertEqual(Double(output.count), Double(sr) / speed, accuracy: Double(sr) * 0.025)
+            XCTAssertEqual(zeroCrossingHz(output[500..<(output.count - 500)]), 200, accuracy: 5)
+        }
+    }
+
     /// With Sonic in the chain too: everything of the first stretch, sped up, is out before the second one starts.
     func testSonicFlushedAtStretchEnd() {
         let tone = sine(200, 0.4)

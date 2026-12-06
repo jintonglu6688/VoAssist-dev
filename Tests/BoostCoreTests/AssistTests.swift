@@ -500,10 +500,19 @@ final class SharedFileTests: XCTestCase {
             try? FileManager.default.removeItem(at: dir)
         }
         let id = VoiceScheme.defaultTingting.id
-        XCTAssertTrue(VoiceScheme.saveBoost(2, for: id))
+        var old = VoiceScheme.defaultTingting
+        old.boost = 2
+        XCTAssertTrue(VoiceScheme.save([old]))
+        XCTAssertNil(VoiceScheme.load().first?.secondaryBoost)
+        XCTAssertEqual(VoiceScheme.load().first?.boost(for: .other), 2)
         let other = VoiceScheme(name: "英语", main: .samantha, secondary: nil)
         XCTAssertTrue(VoiceScheme.save(VoiceScheme.load() + [other]))
         XCTAssertTrue(VoiceScheme.saveBoost(3, for: id))
+        XCTAssertEqual(VoiceScheme.load().first?.boost(for: .other), 2)
+        XCTAssertTrue(VoiceScheme.saveBoost(1.4, for: id, voice: .other))
+        XCTAssertFalse(VoiceScheme.saveBoost(0, for: id, voice: .other))
+        XCTAssertEqual(VoiceScheme.load().first?.boost(for: .other), 1.4)
+        XCTAssertFalse(VoiceScheme.saveBoost(2, for: other.id, voice: .other))
         XCTAssertFalse(VoiceScheme.saveBoost(7, for: id))
         XCTAssertEqual(VoiceScheme.shared().map(\.boost), [3, 1])
         XCTAssertEqual(VoiceScheme.load().last, other)
