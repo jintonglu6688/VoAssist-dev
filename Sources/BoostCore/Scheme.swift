@@ -165,7 +165,10 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
             guard !scheme.name.isEmpty else { throw EditError.emptyName }
             guard !list.contains(where: { $0.id != original?.id && $0.name == scheme.name }) else { throw EditError.duplicateName }
             if let original {
-                guard let index = list.firstIndex(of: original), scheme.id == original.id else { throw EditError.changed }
+                guard let index = list.firstIndex(where: { $0.matchesEditor(original) }), scheme.id == original.id else { throw EditError.changed }
+                if scheme.main == original.main, scheme.secondary == original.secondary, scheme.secondaryGainDB == nil {
+                    scheme.secondaryGainDB = list[index].secondaryGainDB
+                }
                 list[index] = scheme
             } else {
                 guard !list.contains(where: { $0.id == scheme.id }) else { throw EditError.changed }
@@ -176,8 +179,36 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
 
     static func remove(_ original: VoiceScheme) throws -> [VoiceScheme] {
         try changeList { list in
-            guard let index = list.firstIndex(of: original) else { throw EditError.changed }
+            guard let index = list.firstIndex(where: { $0.matchesEditor(original) }) else { throw EditError.changed }
             list.remove(at: index)
+        }
+    }
+
+    // A background loudness measurement may finish while the editor is open.
+    private func matchesEditor(_ original: VoiceScheme) -> Bool {
+        var copy = self
+        copy.secondaryGainDB = original.secondaryGainDB
+        return copy == original
+    }
+
+    static func move(_ id: UUID, by offset: Int) throws -> [VoiceScheme] {
+        try changeList { list in
+            guard let index = list.firstIndex(where: { $0.id == id }), list.indices.contains(index + offset) else { throw EditError.changed }
+            list.swapAt(index, index + offset)
+        }
+    }
+
+    static func restoreDefaults() throws -> [VoiceScheme] {
+        try changeList { list in
+            for var scheme in defaults where !list.contains(where: { $0.id == scheme.id }) {
+                let name = scheme.name
+                var suffix = 2
+                while list.contains(where: { $0.name == scheme.name }) {
+                    scheme.name = "\(name)（\(suffix)）"
+                    suffix += 1
+                }
+                list.append(scheme)
+            }
         }
     }
 
@@ -222,6 +253,33 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         return list
     }
 }
+
+#if os(macOS)
+/// A short lease lets VoiceOver try a draft without changing the published scheme, even if the editor crashes.
+struct SchemeAudition: Codable {
+    let owner: UUID
+    let scheme: VoiceScheme
+    let expires: Date
+    private static let file = "scheme-audition.json"
+
+    static func publish(_ scheme: VoiceScheme, owner: UUID) -> Bool {
+        SharedStore.write(Self(owner: owner, scheme: scheme, expires: Date().addingTimeInterval(12)), file)
+    }
+
+    static func active(for saved: VoiceScheme, now: Date = Date()) -> VoiceScheme {
+        guard let trial = SharedStore.read(Self.self, file), trial.expires > now,
+              trial.scheme.id == saved.id, trial.scheme.language == saved.language,
+              VoiceEntry.isWrappable(trial.scheme.main.id) else { return saved }
+        return trial.scheme.clamped()
+    }
+
+    static func end(owner: UUID) {
+        guard let item = SharedStore.read(Self.self, file), item.owner == owner,
+              let dir = SharedStore.container else { return }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(file))
+    }
+}
+#endif
 
 /// What is exported and shared between users: schemes and/or rules, as versioned JSON text (also the `.voassist` file).
 public struct ShareBundle: Codable, Equatable {

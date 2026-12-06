@@ -518,6 +518,51 @@ final class SharedFileTests: XCTestCase {
         XCTAssertEqual(VoiceScheme.load(), [])
     }
 
+    func testCalibrationDuringEditingAndRestoringADeletedDefault() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer { SharedStore.testContainer = nil; try? FileManager.default.removeItem(at: dir) }
+        let original = VoiceScheme.defaultTingting
+        var measured = original
+        measured.secondaryGainDB = -4
+        _ = try VoiceScheme.store(measured, replacing: original)
+        var draft = original
+        draft.boost = 2
+        let saved = try VoiceScheme.store(draft, replacing: original)[0]
+        XCTAssertEqual(saved.secondaryGainDB, -4)
+        _ = try VoiceScheme.remove(saved)
+        let other = VoiceScheme(name: original.name, main: .samantha, secondary: nil)
+        _ = try VoiceScheme.store(other)
+        let restored = try VoiceScheme.restoreDefaults()
+        XCTAssertEqual(restored.map(\.id), [other.id, original.id])
+        XCTAssertNotEqual(restored[0].name, restored[1].name)
+        XCTAssertEqual(try VoiceScheme.move(original.id, by: -1).first?.id, original.id)
+        XCTAssertThrowsError(try VoiceScheme.move(original.id, by: -1))
+        XCTAssertEqual(try VoiceScheme.restoreDefaults().count, 2)
+
+        #if os(macOS)
+        let owner = UUID()
+        XCTAssertTrue(SchemeAudition.publish(draft, owner: owner))
+        XCTAssertEqual(SchemeAudition.active(for: original), draft)
+        XCTAssertEqual(SchemeAudition.active(for: other), other)
+        XCTAssertEqual(SchemeAudition.active(for: original, now: Date().addingTimeInterval(15)), original)
+        SchemeAudition.end(owner: UUID())
+        XCTAssertEqual(SchemeAudition.active(for: original), draft)
+        SchemeAudition.end(owner: owner)
+        XCTAssertEqual(SchemeAudition.active(for: original), original)
+        #endif
+
+        XCTAssertTrue(BoostSettings.update { $0.logSpeech = true })
+        XCTAssertTrue(BoostSettings.update { $0.rateMap = .measured })
+        XCTAssertTrue(BoostSettings.load().logSpeech)
+        let file = dir.appendingPathComponent("settings.json")
+        let damaged = Data("{".utf8)
+        try damaged.write(to: file)
+        XCTAssertFalse(BoostSettings.update { $0.logSpeech = false })
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
     func testRuleDraftValidationAndConcurrentEdits() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

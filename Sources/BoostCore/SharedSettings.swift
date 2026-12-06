@@ -143,6 +143,15 @@ public struct BoostSettings: Codable, Equatable {
 
     public var effectiveRateMap: RateMap { rateMap ?? .measured }
 
+    /// Update just the requested settings, including when calibration completes after a logging change.
+    static func update(_ change: (inout BoostSettings) -> Void) -> Bool {
+        let existing = SharedStore.read(BoostSettings.self, "settings.json")
+        guard existing != nil || !SharedStore.exists("settings.json") else { return false }
+        var settings = existing ?? BoostSettings()
+        change(&settings)
+        return save(settings)
+    }
+
     public static func load() -> BoostSettings { SharedStore.read(BoostSettings.self, "settings.json") ?? BoostSettings() }
 
     /// The settings as the extension reads them for every request and log line: re-read only when the file changes; no

@@ -18,8 +18,14 @@ public enum DiagnosticLog {
     public static let logKey = "voassist.log"
 
     /// The folder in the extension's own container (tests use one of their own).
-    static var directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Diagnostics", isDirectory: true)
+    static var directory: URL = {
+        #if os(macOS) && !SWIFT_PACKAGE
+        // The native provider renders in a separate XPC service. Both processes contribute to the Mac report.
+        if let group = SharedStore.container { return group.appendingPathComponent("Diagnostics", isDirectory: true) }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Diagnostics", isDirectory: true)
+    }()
     static var current: URL { directory.appendingPathComponent("log.txt") }
     static var previous: URL { directory.appendingPathComponent("log.old.txt") }
 

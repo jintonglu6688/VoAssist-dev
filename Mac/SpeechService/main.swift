@@ -16,7 +16,8 @@ private final class SpeechSession: NSObject, SpeechRendering {
     }
 
     private func scheme(_ id: UUID) -> VoiceScheme {
-        VoiceScheme.shared().first { $0.id == id } ?? .defaultTingting
+        let saved = VoiceScheme.shared().first { $0.id == id } ?? .defaultTingting
+        return SchemeAudition.active(for: saved)
     }
 
     func warm(_ schemeID: UUID) {

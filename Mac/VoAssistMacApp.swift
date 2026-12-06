@@ -13,12 +13,18 @@ struct VoAssistMacApp: App {
     }
 }
 
+private struct SchemeDraft: Identifiable {
+    let scheme: VoiceScheme
+    let isNew: Bool
+    var id: UUID { scheme.id }
+}
+
 private struct MacSettings: View {
     @State private var schemes: [VoiceScheme] = []
     @SceneStorage("settingsScheme") private var selection = VoiceScheme.defaultTingting.id.uuidString
-    @State private var editing: VoiceScheme?
-    @State private var isNew = false
+    @State private var editing: SchemeDraft?
     @State private var showingRules = false
+    @State private var showingHelp = false
     @State private var error: String?
     @State private var preview = AVSpeechSynthesizer()
 
@@ -38,30 +44,42 @@ private struct MacSettings: View {
                 .accessibilityLabel(Text("语音方案，\(selected?.name ?? "未选择")"))
                 Button("新建方案…") {
                     preview.stopSpeaking(at: .immediate)
-                    isNew = true
-                    editing = VoiceScheme(name: "", main: .tingting, secondary: .samantha)
+                    editing = SchemeDraft(scheme: VoiceScheme(name: "", main: .tingting, secondary: .samantha), isNew: true)
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
             if let selected {
                 Text([selected.main.name, selected.secondary?.name].compactMap { $0 }.joined(separator: " + "))
-                BoostSlider(title: "中文语速", value: rateBinding(selected, .main))
+                BoostSlider(title: selected.speedLabel(.main), value: rateBinding(selected, .main))
                 if selected.secondary != nil {
-                    BoostSlider(title: "英文语速", value: rateBinding(selected, .other))
+                    BoostSlider(title: selected.speedLabel(.other), value: rateBinding(selected, .other))
                 }
                 HStack {
                     Button("编辑方案…") {
                         preview.stopSpeaking(at: .immediate)
-                        isNew = false
-                        editing = selected
+                        editing = SchemeDraft(scheme: selected, isNew: false)
                     }
                     Button("试听当前方案") { play(selected) }
+                    Menu("排列方案") {
+                        Button("上移") { move(selected, by: -1) }.disabled(schemes.first?.id == selected.id)
+                        Button("下移") { move(selected, by: 1) }.disabled(schemes.last?.id == selected.id)
+                    }.fixedSize()
+                }
+            }
+            if VoiceScheme.defaults.contains(where: { preset in !schemes.contains { $0.id == preset.id } }) {
+                Button("恢复默认方案") {
+                    do {
+                        schemes = try VoiceScheme.restoreDefaults()
+                        selection = VoiceScheme.defaultTingting.id.uuidString
+                        AVSpeechSynthesisProviderVoice.updateSpeechVoices()
+                    } catch { self.error = error.localizedDescription }
                 }
             }
             Button("朗读修正规则…") {
                 preview.stopSpeaking(at: .immediate)
                 showingRules = true
             }
+            Button("使用说明与诊断…") { showingHelp = true }
             Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
                 .font(.callout)
         }
@@ -75,10 +93,16 @@ private struct MacSettings: View {
                 }
             }
         }
+        .task(id: schemes.map { [$0.id.uuidString, $0.main.id, $0.secondary?.id ?? "", String($0.balanceVolume)] }) {
+            await calibrate()
+        }
+        .sheet(isPresented: $showingHelp) { MacHelpView() }
         .onDisappear { preview.stopSpeaking(at: .immediate) }
         .onChange(of: selection) { _ in preview.stopSpeaking(at: .immediate) }
-        .sheet(item: $editing) { original in
-            SchemeEditor(draft: original, isNew: isNew) { draft in
+        .sheet(item: $editing) { request in
+            let original = request.scheme
+            let isNew = request.isNew
+            SchemeEditor(draft: original, isNew: isNew, originalLanguage: original.language) { draft in
                 schemes = try VoiceScheme.store(draft, replacing: isNew ? nil : original)
                 selection = draft.id.uuidString
                 if isNew || original.name != draft.name || original.language != draft.language {
@@ -96,6 +120,33 @@ private struct MacSettings: View {
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
+    }
+
+    private func move(_ scheme: VoiceScheme, by offset: Int) {
+        do {
+            schemes = try VoiceScheme.move(scheme.id, by: offset)
+            AVSpeechSynthesisProviderVoice.updateSpeechVoices()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    @MainActor private func calibrate() async {
+        guard let first = schemes.first else { return }
+        if BoostSettings.load().rateMap == nil {
+            let map = await Task.detached(priority: .utility) { RateMap.calibrate(voice: SystemVoice(), entry: first.main) }.value
+            guard !Task.isCancelled else { return }
+            if let map { _ = BoostSettings.update { if $0.rateMap == nil { $0.rateMap = map } } }
+        }
+        for scheme in schemes where scheme.balanceVolume && scheme.secondaryGainDB == nil {
+            guard let other = scheme.secondary else { continue }
+            let gain = await measuredGain(scheme)
+            guard !Task.isCancelled else { return }
+            guard let gain, let current = VoiceScheme.loadIfOpen()?.first(where: { $0.id == scheme.id }),
+                  current.main == scheme.main, current.secondary == other, current.balanceVolume, current.secondaryGainDB == nil else { continue }
+            var updated = current
+            updated.secondaryGainDB = gain
+            do { schemes = try VoiceScheme.store(updated, replacing: current) }
+            catch { self.error = error.localizedDescription }
+        }
     }
 
     private func rateBinding(_ scheme: VoiceScheme, _ voice: RunVoice) -> Binding<Double> {
@@ -135,13 +186,33 @@ private struct MacSettings: View {
 struct BoostSlider: View {
     let title: String
     @Binding var value: Double
+    var range = VoiceScheme.boostRange
 
     var body: some View {
         HStack {
-            Slider(value: $value, in: VoiceScheme.boostRange, step: 0.1) { Text(title) }
+            Slider(value: $value, in: range, step: 0.1) { Text(title) }
                 .accessibilityLabel(Text(title))
                 .accessibilityValue(Text("\(value.formatted()) 倍"))
             Text("\(value.formatted()) 倍").monospacedDigit().accessibilityHidden(true)
         }
     }
+}
+
+extension VoiceScheme {
+    func speedLabel(_ role: RunVoice) -> String {
+        let language = role == .main ? main.lang : secondary?.lang ?? ""
+        if LanguageRuns.isChinese(language) { return "中文语速" }
+        if language == "en" || language.hasPrefix("en-") { return "英文语速" }
+        return role == .main ? "主声音语速" : "副声音语速"
+    }
+}
+
+func measuredGain(_ scheme: VoiceScheme) async -> Double? {
+    guard let other = scheme.secondary else { return nil }
+    return await Task.detached(priority: .utility) {
+        let voice = SystemVoice()
+        guard let a = Loudness.measure(voice: voice, entry: scheme.main),
+              let b = Loudness.measure(voice: voice, entry: other) else { return nil }
+        return Loudness.balanceDB(main: a, secondary: b)
+    }.value
 }

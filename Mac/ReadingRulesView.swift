@@ -10,6 +10,7 @@ struct ReadingRulesView: View {
     @State private var error: String?
     @FocusState private var tableFocused: Bool
 
+    private var selectedIndex: Int? { rules.firstIndex { $0.id == selection } }
     private var selected: ReadingRule? { rules.first { $0.id == selection } }
 
     private var previewScheme: VoiceScheme {
@@ -53,6 +54,22 @@ struct ReadingRulesView: View {
                         Button("添加规则…") { editing = ReadingRule(find: "", replace: "") }
                         Button("编辑…") { editing = selected }.disabled(selected == nil)
                         Button("移除", action: removeSelected).disabled(selected == nil)
+                        Button("上移") { move(-1) }.disabled(selectedIndex == nil || selectedIndex == 0)
+                        Button("下移") { move(1) }.disabled(selectedIndex == nil || selectedIndex == rules.count - 1)
+                        Menu("更多") {
+                            Button(selected?.enabled == true ? "停用所选规则" : "启用所选规则") {
+                                if let selectedIndex { rules[selectedIndex].enabled.toggle() }
+                            }.disabled(selected == nil)
+                            Button("添加示例规则") {
+                                let examples = ReadingRule.examples.map { example in
+                                    var rule = example
+                                    rule.id = UUID()
+                                    return rule
+                                }
+                                rules.append(contentsOf: examples)
+                                selection = examples.first?.id
+                            }
+                        }.fixedSize()
                     }
                 }
                 Text("规则按表格顺序生效，供开启朗读修正的方案共用。")
@@ -80,7 +97,7 @@ struct ReadingRulesView: View {
         .frame(width: 560)
         .onAppear(perform: load)
         .sheet(item: $editing, onDismiss: { tableFocused = true }) { rule in
-            RuleEditor(draft: rule, isNew: !rules.contains { $0.id == rule.id }) { updated in
+            RuleEditor(draft: rule, scheme: previewScheme, isNew: !rules.contains { $0.id == rule.id }) { updated in
                 if let index = rules.firstIndex(where: { $0.id == updated.id }) {
                     rules[index] = updated
                 } else {
@@ -99,6 +116,12 @@ struct ReadingRulesView: View {
         rules = original ?? []
     }
 
+    private func move(_ offset: Int) {
+        guard let selectedIndex, rules.indices.contains(selectedIndex + offset) else { return }
+        rules.swapAt(selectedIndex, selectedIndex + offset)
+        tableFocused = true
+    }
+
     private func removeSelected() {
         guard let index = rules.firstIndex(where: { $0.id == selection }) else { return }
         rules.remove(at: index)
@@ -109,11 +132,18 @@ struct ReadingRulesView: View {
 
 private struct RuleEditor: View {
     @State var draft: ReadingRule
+    let scheme: VoiceScheme
     let isNew: Bool
     let apply: (ReadingRule) -> Void
     @Environment(\.dismiss) private var dismiss
     @FocusState private var findFocused: Bool
     @State private var error: String?
+
+    private var testRule: ReadingRule {
+        var rule = draft
+        rule.enabled = true
+        return rule
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -121,8 +151,14 @@ private struct RuleEditor: View {
             Form {
                 TextField(draft.regex ? "正则表达式" : "原词", text: $draft.find).focused($findFocused)
                 TextField("替换为", text: $draft.replace, prompt: Text("留空则不朗读"))
+                Toggle("正则表达式", isOn: $draft.regex)
+                Toggle("忽略大小写", isOn: $draft.ignoreCase)
+                if !draft.regex { Toggle("只匹配完整英文单词", isOn: $draft.wholeWord) }
+                TextField("备注", text: $draft.note)
                 Toggle("启用此规则", isOn: $draft.enabled)
             }
+            Divider()
+            Form { DraftPreview(scheme: scheme, rules: [testRule], testSingleRule: true, text: draft.regex ? "" : draft.find) }
             HStack {
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -140,7 +176,7 @@ private struct RuleEditor: View {
             }
         }
         .padding(24)
-        .frame(width: 380)
+        .frame(width: 460)
         .onAppear { findFocused = true }
         .alert("无法使用这条规则", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
