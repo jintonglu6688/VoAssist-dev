@@ -130,17 +130,14 @@ public final class AudioRing {
         return chunk
     }
 
-    /// Waits until generation `g` has at most `seconds` of sound in hand, still to be played, or a newer request (or a
-    /// cancel) replaced it; true if it had to wait. Played on in real time, the rest takes about as long as it lasts, and
-    /// a reset ends the wait at once. Not on the main thread.
+    /// Waits for the consumer to drain the buffer or a new generation to replace it. Always allow a full host block.
     public func waitUntilLow(gen g: Int, _ seconds: TimeInterval) -> Bool {
         cond.lock(); defer { cond.unlock() }
         var waited = false
-        while gen == g {
-            let over = Double(samples.count - head) / Double(SystemVoice.sampleRate) - seconds
-            guard over > 0 else { break }
+        let lowFrames = seconds * Double(SystemVoice.sampleRate)
+        while gen == g && Double(samples.count - head) > max(lowFrames, Double(block)) {
             waited = true
-            _ = cond.wait(until: Date(timeIntervalSinceNow: min(over, 0.1)))
+            cond.wait()
         }
         return waited
     }
@@ -161,11 +158,15 @@ public final class AudioRing {
         }
     }
 
-    /// Copies up to `count` samples, waiting (at most `timeout` seconds) for a full block. The second value is true once
-    /// the producer has finished and everything was read.
-    public func read(into dst: UnsafeMutablePointer<Float>, count: Int, timeout: TimeInterval) -> (Int, Bool) {
+    /// Copies a block with a bounded real-time wait. An offline host can wait for an active producer.
+    /// The second value is true once the producer has finished and everything was read.
+    public func read(into dst: UnsafeMutablePointer<Float>, count: Int, timeout: TimeInterval,
+                     offline: Bool = false) -> (Int, Bool) {
         cond.lock(); defer { cond.unlock() }
-        block = max(count, 1)
+        if block != max(count, 1) {
+            block = max(count, 1)
+            cond.broadcast() // a larger pull may need the producer to send beyond its usual low-water mark
+        }
         playback.pulls += 1
         if playback.firstPullAfterMs == nil {
             playback.firstPullAfterMs = Int((DispatchTime.now().uptimeNanoseconds - resetAt) / 1_000_000)
@@ -177,9 +178,14 @@ public final class AudioRing {
             done = false
             return (0, true)
         }
+        let request = gen
         let deadline = Date(timeIntervalSinceNow: timeout)
         while samples.count - head < count && !done {
-            if !cond.wait(until: deadline) { break }
+            if offline {
+                guard producing else { break }
+                cond.wait()
+                guard gen == request else { return (0, false) }
+            } else if !cond.wait(until: deadline) { break }
         }
         if !playing {
             if !canPlay {
@@ -201,6 +207,7 @@ public final class AudioRing {
         if n > 0 {
             samples.withUnsafeBufferPointer { src in dst.update(from: src.baseAddress! + head, count: n) }
             head += n
+            cond.broadcast()
         }
         if ranDry {
             ranDry = false

@@ -314,6 +314,72 @@ final class AudioRingTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(t0), 0.09)
     }
 
+    /// The Mac speech host can consume hundreds of milliseconds of PCM in one burst.
+    func testReadAheadWakesPacedProducer() {
+        let r = AudioRing()
+        let gen = r.reset(producing: true)
+        r.append([Float](repeating: 1, count: 8192), gen: gen)
+        _ = pull(r, 256) // playback has already started
+        let started = DispatchSemaphore(value: 0)
+        let resumed = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            started.signal()
+            _ = r.waitUntilLow(gen: gen, 0.25)
+            resumed.signal()
+        }
+        XCTAssertEqual(started.wait(timeout: .now() + 1), .success)
+        XCTAssertEqual(resumed.wait(timeout: .now() + 0.01), .timedOut)
+        for _ in 0..<12 { _ = pull(r, 256) }
+        XCTAssertEqual(resumed.wait(timeout: .now() + 0.05), .success)
+        r.reset()
+    }
+
+    func testOfflinePullWaitsForAudioAndWakesOnCancellation() {
+        let r = AudioRing()
+        let gen = r.reset(producing: true)
+        func read() -> [Float] {
+            var block = [Float](repeating: 0, count: 256)
+            let n = block.withUnsafeMutableBufferPointer {
+                r.read(into: $0.baseAddress!, count: $0.count, timeout: 0, offline: true).0
+            }
+            return Array(block.prefix(n))
+        }
+        let complete = expectation(description: "offline pull wakes on data, cancel and idle")
+        DispatchQueue.global().async {
+            let pcm = [Float](repeating: 0.5, count: 256)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { r.append(pcm, gen: gen) }
+            XCTAssertEqual(read(), pcm)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { r.reset() }
+            XCTAssertTrue(read().isEmpty)
+            XCTAssertTrue(read().isEmpty) // idle pulls have no producer to wait for
+            complete.fulfill()
+        }
+        wait(for: [complete], timeout: 1)
+        r.reset()
+    }
+
+    func testOfflinePullLargerThanTransferWatermark() {
+        let r = AudioRing()
+        let gen = r.reset(producing: true)
+        r.append([Float](repeating: 1, count: 6144), gen: gen)
+        let complete = expectation(description: "8192-frame pull completes")
+        DispatchQueue.global().async {
+            _ = r.waitUntilLow(gen: gen, 0.25)
+            r.append([Float](repeating: 1, count: 2048), gen: gen)
+            r.finish(gen: gen)
+        }
+        DispatchQueue.global().async {
+            var block = [Float](repeating: 0, count: 8192)
+            let (n, _) = block.withUnsafeMutableBufferPointer {
+                r.read(into: $0.baseAddress!, count: $0.count, timeout: 0, offline: true)
+            }
+            XCTAssertEqual(n, block.count)
+            complete.fulfill()
+        }
+        wait(for: [complete], timeout: 1)
+        r.reset()
+    }
+
     /// The end of a request is reported once: the host's first pull for the next one must not get it again.
     func testCompleteOnce() {
         let r = AudioRing()

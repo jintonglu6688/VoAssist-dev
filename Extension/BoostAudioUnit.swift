@@ -168,7 +168,12 @@ public class BoostAudioUnit: AVSpeechSynthesisProviderAudioUnit {
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let ring = self.ring
-        let legacy = BoostAudioUnit.beforeIOS27
+        let timeout = BoostAudioUnit.beforeIOS27 ? 0.02 : 0.003
+        #if os(macOS)
+        let offline = isRenderingOffline
+        #else
+        let offline = false
+        #endif
         return { actionFlags, _, frameCount, _, outputData, _, _ in
             let abl = UnsafeMutableAudioBufferListPointer(outputData)
             let frames = Int(frameCount)
@@ -176,10 +181,7 @@ public class BoostAudioUnit: AVSpeechSynthesisProviderAudioUnit {
             for i in 0..<abl.count {
                 guard let dst = abl[i].mData?.assumingMemoryBound(to: Float.self) else { continue }
                 if i == 0 {
-                    // possibly a real-time thread: no real waiting (the synthesis runs ~150x faster than real time and the
-                    // first audio is awaited in synthesizeSpeechRequest), only a few ms of slack for a late block
-                    // (before iOS 27 more of it: a host pulling ahead of real time had better get a late block than a gap)
-                    let (n, finished) = ring.read(into: dst, count: frames, timeout: legacy ? 0.02 : 0.003)
+                    let (n, finished) = ring.read(into: dst, count: frames, timeout: timeout, offline: offline)
                     #if LATENCY_PROBE
                     if let line = LatencyTrace.sound(dst, n) {
                         DispatchQueue.global().async { log.notice("LATENCY-TRACE frames \(frames) | \(line, privacy: .public)") }
