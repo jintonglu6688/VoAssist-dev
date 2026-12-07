@@ -19,7 +19,7 @@ settings:
     HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/CSonic/include
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "39"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "40"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -116,6 +116,7 @@ targets:
   VoAssistMac:
     type: application
     platform: macOS
+    productName: 旁白助手
     sources:
       - Mac/VoAssistMacApp.swift
       - Mac/SchemeEditor.swift
@@ -138,6 +139,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac
+        PRODUCT_NAME: 旁白助手
+        PRODUCT_MODULE_NAME: VoAssistMac
         ENABLE_USER_SELECTED_FILES: readwrite
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 旁白助手

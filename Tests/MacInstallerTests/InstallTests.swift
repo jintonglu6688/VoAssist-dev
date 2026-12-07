@@ -5,7 +5,7 @@ final class InstallTests: XCTestCase {
         let files = FileManager.default
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? files.removeItem(at: root) }
-        let app = root.appendingPathComponent("VoAssistMac.app", isDirectory: true)
+        let app = root.appendingPathComponent("旁白助手.app", isDirectory: true)
         let contents = app.appendingPathComponent("Contents", isDirectory: true)
         try files.createDirectory(at: contents, withIntermediateDirectories: true)
         let info = ["CFBundleIdentifier": "com.zdyi.voassist.mac", "CFBundlePackageType": "APPL"]
@@ -21,6 +21,7 @@ final class InstallTests: XCTestCase {
         XCTAssertEqual(zip.terminationStatus, 0)
 
         let installed = try installAssistant(archive, in: applications)
+        XCTAssertEqual(installed.lastPathComponent, "旁白助手.app")
         let marker = installed.appendingPathComponent("existing")
         try Data([42]).write(to: marker)
         XCTAssertThrowsError(try installAssistant(archive, in: applications)) { error in
@@ -28,7 +29,15 @@ final class InstallTests: XCTestCase {
         }
         XCTAssertEqual(try Data(contentsOf: marker), Data([42]))
 
-        try files.removeItem(at: installed)
+        let legacy = applications.appendingPathComponent("VoAssistMac.app", isDirectory: true)
+        try files.moveItem(at: installed, to: legacy)
+        XCTAssertThrowsError(try installAssistant(archive, in: applications)) { error in
+            XCTAssertEqual((error as NSError).code, NSFileWriteFileExistsError)
+            XCTAssertTrue(error.localizedDescription.contains("VoAssistMac.app"))
+        }
+        XCTAssertFalse(files.fileExists(atPath: installed.path))
+        XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("existing")), Data([42]))
+        try files.removeItem(at: legacy)
         try Data("invalid".utf8).write(to: archive)
         XCTAssertThrowsError(try installAssistant(archive, in: applications))
         XCTAssertFalse(files.fileExists(atPath: installed.path))
