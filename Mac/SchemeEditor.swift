@@ -11,6 +11,7 @@ struct SchemeEditor: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var nameFocused: Bool
     @State private var voices: [VoiceEntry] = []
+    @State private var voiceLabels: [String: String] = [:]
     @State private var loading = true
     @State private var confirmDelete = false
     @State private var error: String?
@@ -144,20 +145,21 @@ struct SchemeEditor: View {
         let groups = Dictionary(grouping: options, by: \.lang)
         let (common, others) = Languages.split(Array(groups.keys))
         return LabeledContent(title) {
-            Menu(current.map { "\($0.name) · \(Locale.current.localizedString(forIdentifier: $0.lang) ?? $0.lang)" } ?? "不使用") {
+            Menu(current.map { "\(voiceLabels[$0.id] ?? $0.name) · \(Locale.current.localizedString(forIdentifier: $0.lang) ?? $0.lang)" } ?? "不使用") {
                 if optional { Button("不使用副声音") { choose(nil) } }
                 ForEach(common + others, id: \.self) { lang in
                     Menu(Languages.name(lang)) {
                         ForEach(groups[lang] ?? [], id: \.id) { entry in
                             Button { choose(entry) } label: {
-                                if current?.id == entry.id { Label(entry.name, systemImage: "checkmark") }
-                                else { Text(entry.name) }
+                                if current?.id == entry.id { Label(voiceLabels[entry.id] ?? entry.name, systemImage: "checkmark") }
+                                else { Text(voiceLabels[entry.id] ?? entry.name) }
                             }
+                            .help(entry.id)
                         }
                     }
                 }
             }
-            .accessibilityLabel(Text("\(title)，\(current?.name ?? "不使用")"))
+            .accessibilityLabel(Text("\(title)，\(current.map { voiceLabels[$0.id] ?? $0.name } ?? "不使用")"))
             Button("试听") {
                 guard let current else { return }
                 sampler.play(current) { error = $0 }
@@ -173,13 +175,14 @@ struct SchemeEditor: View {
             switch result {
             case .success(let catalogue):
                 voices = catalogue.voices
+                voiceLabels = VoiceDisplayNames.labels(for: voices)
                 error = catalogue.warning
                 if isNew {
                     draft.main = voices.first { $0.id == draft.main.id } ?? voices.first(where: { LanguageRuns.isChinese($0.lang) }) ?? voices.first ?? draft.main
                     draft.secondary = otherVoices.first { $0.id == draft.secondary?.id } ?? otherVoices.first
                 }
             case .failure(let failure):
-                voices = []; error = failure.localizedDescription
+                voices = []; voiceLabels = [:]; error = failure.localizedDescription
             }
             loading = false
         }
