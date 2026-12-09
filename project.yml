@@ -20,7 +20,7 @@ settings:
     MARKETING_VERSION: "1.0.0"
     MARKETING_VERSION[sdk=macosx*]: "1.1.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "42"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "43"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -159,8 +159,9 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 旁白助手
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
-        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
-        ENABLE_APP_SANDBOX: YES
+        # SMAppService 不允许沙盒宿主注册非沙盒服务；语音 appex 仍单独启用沙盒。
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMacApp.entitlements
+        ENABLE_APP_SANDBOX: NO
     dependencies:
       - target: VoAssistMacVoice
         embed: true

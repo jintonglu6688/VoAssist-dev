@@ -11,28 +11,51 @@ import SwiftUI
     private let disabledKey = "speechServiceExplicitlyDisabled"
     private var restartID: UUID?
 
+    private var missingServiceFiles: [String] {
+        let files = FileManager.default
+        let required = [
+            "Contents/Library/LaunchAgents/" + SpeechServiceIdentity.plist,
+            "Contents/Library/VoAssistSpeech/VoAssistSpeechService",
+            "Contents/Library/VoAssistSpeech/TTSService.swift"
+        ]
+        return required.filter { !files.isReadableFile(atPath: Bundle.main.bundleURL.appendingPathComponent($0).path) }
+    }
+
     func refresh() {
+        guard missingServiceFiles.isEmpty else { status = "服务文件缺失，请重新安装完整 App"; return }
         switch agent.status {
         case .enabled: status = "已启用"
         case .requiresApproval: status = "等待系统允许后台运行"
         case .notRegistered: status = "未启用"
-        case .notFound: status = "服务文件缺失，请重新安装"
+        case .notFound: status = "系统尚未找到服务注册记录，请启用服务"
         @unknown default: status = "未知状态"
         }
     }
     func ensureRegistered() {
         refresh()
-        guard !UserDefaults.standard.bool(forKey: disabledKey), agent.status == .notRegistered else { return }
-        enable()
+        guard !UserDefaults.standard.bool(forKey: disabledKey), missingServiceFiles.isEmpty else { return }
+        // 首次安装时，系统也可能返回 notFound；这不表示 App 内缺少文件。
+        switch agent.status {
+        case .notRegistered, .notFound: enable()
+        default: break
+        }
     }
     func enable() {
         guard !busy else { return }
+        let missing = missingServiceFiles
+        guard missing.isEmpty else {
+            message = "缺少服务文件：" + missing.joined(separator: "、")
+            refresh(); return
+        }
         busy = true; defer { busy = false; refresh() }
         do {
             if agent.status != .enabled && agent.status != .requiresApproval { try agent.register() }
             UserDefaults.standard.set(false, forKey: disabledKey)
             message = agent.status == .requiresApproval ? "请在系统设置的“登录项与扩展”中允许旁白助手后台运行。" : nil
-        } catch { message = "无法启用后台语音服务：\(error.localizedDescription)" }
+        } catch {
+            let failure = error as NSError
+            message = "无法启用后台语音服务：\(failure.localizedDescription)（\(failure.domain)，\(failure.code)）"
+        }
     }
     func openSettings() { SMAppService.openSystemSettingsLoginItems() }
     func restart() {
