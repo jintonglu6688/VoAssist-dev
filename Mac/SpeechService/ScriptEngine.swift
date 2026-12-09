@@ -12,7 +12,9 @@ final class ScriptEngine {
 
     private func start() throws {
         if process?.isRunning == true { return }
-        let executable = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        guard let executable = ServicePaths.executableURL else {
+            throw SpeechBackendError("无法确定语音服务所在路径，请重新打开助手。")
+        }
         let script = executable.deletingLastPathComponent().appendingPathComponent("TTSService.swift")
         guard FileManager.default.fileExists(atPath: script.path) else {
             throw SpeechBackendError("缺少语音脚本，请重新安装完整的旁白助手。")
