@@ -18,8 +18,9 @@ settings:
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Sources/CSonic/include
     HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/CSonic/include
     MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION[sdk=macosx*]: "1.1.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "41"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "42"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -145,6 +146,8 @@ targets:
     info:
       path: Mac/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDocumentTypes: *voiceDocuments
         UTExportedTypeDeclarations: *voiceFileTypes
     settings:
