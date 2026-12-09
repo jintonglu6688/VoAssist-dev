@@ -13,7 +13,7 @@ final class MacSpeechClient: NSObject, SpeechPlayback {
     private func service() -> SpeechRendering {
         lock.lock(); defer { lock.unlock() }
         if connection == nil {
-            let c = NSXPCConnection(machServiceName: SpeechServiceIdentity.name)
+            let c = NSXPCConnection(serviceName: SpeechServiceIdentity.nativeName)
             c.exportedInterface = NSXPCInterface(with: SpeechPlayback.self)
             c.exportedObject = PlaybackReceiver(self)
             c.remoteObjectInterface = NSXPCInterface(with: SpeechRendering.self)
@@ -50,9 +50,9 @@ final class MacSpeechClient: NSObject, SpeechPlayback {
         lock.lock(); let result = voices; let start = !fetching && voices.isEmpty; if start { fetching = true }; lock.unlock()
         if start {
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                let catalogue = try? RemoteSpeechBackend.catalogue()
+                let catalogue = NativeOrRemoteSpeechBackend.catalogue()
                 guard let self else { return }
-                lock.lock(); voices = catalogue?.voices ?? []; fetching = false; lock.unlock()
+                lock.lock(); voices = catalogue.voices; fetching = false; lock.unlock()
             }
         }
         return result

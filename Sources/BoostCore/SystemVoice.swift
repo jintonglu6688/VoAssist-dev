@@ -474,12 +474,15 @@ public enum BoostSynthesis {
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = voice.resolve(scheme.main) else { return .noVoice }
-        // the secondary voice as the system has it, like the main one: another voice of its language when that one is not
-        // there (the SSML names it), none when its language has none
         var scheme = scheme
-        if let o = scheme.secondary, voice.backend != nil, voice.resolve(o) == nil { return .noVoice }
-        if let o = scheme.secondary { scheme.secondary = voice.resolve(o).map { VoiceEntry(id: $0.identifier, name: o.name, lang: o.lang) } }
         var plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map)
+        // 先经过规则、数字和分段处理，只解析这次实际需要的副声音。
+        if plan.segments.contains(.other), let entry = scheme.secondary {
+            let resolved = voice.resolve(entry)
+            if resolved == nil && voice.backend != nil { return .noVoice }
+            scheme.secondary = resolved.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
+            plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map)
+        }
         #if LATENCY_PROBE
         LatencyTrace.mark("planned")
         #endif
@@ -583,13 +586,15 @@ extension BoostSynthesis {
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
-        // the secondary voice as the system has it, like the main one (see `run`)
         var scheme = scheme
-        if let o = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(o) == nil { return .noVoice }
-        if let o = scheme.secondary { scheme.secondary = otherSynth.resolve(o).map { VoiceEntry(id: $0.identifier, name: o.name, lang: o.lang) } }
-        if let entry = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(entry) == nil { return .noVoice }
-        let otherVoice = scheme.secondary.flatMap { otherSynth.resolve($0) }
-        let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
+        var plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
+        var otherVoice: ResolvedSpeechVoice?
+        if plan.pieces.contains(where: { $0.voice == .other }), let entry = scheme.secondary {
+            otherVoice = otherSynth.resolve(entry)
+            if otherVoice == nil && otherSynth.backend != nil { return .noVoice }
+            scheme.secondary = otherVoice.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
+            plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
+        }
         let proc = SegmentProcessor(sampleRate: sr, stretch: scheme.boost, trimLeading: !plan.keepLeading, trimTrailing: !plan.keepTrailing)
         let otherGain = scheme.secondaryGain
         let pitch = SSML.parse(ssml).pitch
@@ -655,9 +660,13 @@ extension BoostSynthesis {
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
-        if let entry = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(entry) == nil { return .noVoice }
-        let otherVoice = scheme.secondary.flatMap { otherSynth.resolve($0) }
         let request = SSML.parse(ssml)
+        let needsOther = scheme.secondary != nil && request.segments.contains { segment in
+            let text = scheme.prepared(segment.text, rules: rules)
+            return LanguageRuns.speakable(text) && LanguageRuns.split(text, mainLanguage: scheme.main.lang).contains { $0.voice == .other }
+        }
+        let otherVoice = needsOther ? scheme.secondary.flatMap { otherSynth.resolve($0) } : nil
+        if needsOther && otherVoice == nil && otherSynth.backend != nil { return .noVoice }
         let speed = min(max(request.rate, 0.1), map.maxMultiplier)
         let mainRate = map.rate(for: speed)
         let otherRate = map.rate(for: min(speed * scheme.secondaryRate, map.maxMultiplier))

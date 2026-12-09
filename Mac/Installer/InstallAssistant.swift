@@ -24,13 +24,14 @@ func installAssistant(_ payload: URL, in applications: URL) throws -> URL {
     }
     // 服务和脚本必须随 App 一起部署，不能安装只有 UI 的不完整包。
     let service = app.appendingPathComponent("Contents/Library/VoAssistSpeech/VoAssistSpeechService")
+    let native = app.appendingPathComponent("Contents/PlugIns/VoAssistMacVoice.appex/Contents/XPCServices/VoAssistNativeSpeechService.xpc/Contents/MacOS/VoAssistNativeSpeechService")
     let script = app.appendingPathComponent("Contents/Library/VoAssistSpeech/TTSService.swift")
     let agent = app.appendingPathComponent("Contents/Library/LaunchAgents/com.zdyi.voassist.mac.voice.speech.plist")
-    guard files.isExecutableFile(atPath: service.path), files.isReadableFile(atPath: script.path),
+    guard files.isExecutableFile(atPath: native.path), files.isExecutableFile(atPath: service.path), files.isReadableFile(atPath: script.path),
           let data = try? Data(contentsOf: agent),
           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
           plist["BundleProgram"] as? String == "Contents/Library/VoAssistSpeech/VoAssistSpeechService" else {
-        throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "安装包缺少后台语音服务或脚本，请重新下载完整安装器。"])
+        throw CocoaError(.fileReadCorruptFile, userInfo: [NSLocalizedDescriptionKey: "安装包缺少内嵌语音服务、后台服务或脚本，请重新下载完整安装器。"])
     }
     // Publish the complete bundle atomically, even if two installers run at once.
     guard renamex_np(app.path, target.path, UInt32(RENAME_EXCL)) == 0 else {

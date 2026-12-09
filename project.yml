@@ -20,7 +20,7 @@ settings:
     MARKETING_VERSION: "1.0.0"
     MARKETING_VERSION[sdk=macosx*]: "1.1.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "46"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "47"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -201,6 +201,9 @@ targets:
         ENABLE_APP_SANDBOX: YES
         VOASSIST_COMPONENT_SUBTYPE: VoMc
         SKIP_INSTALL: YES
+    dependencies:
+      - target: VoAssistNativeSpeechService
+        embed: true
   VoAssistMacInstaller:
     type: application
     platform: macOS
@@ -241,7 +244,7 @@ targets:
     sources:
       - path: Mac/SpeechService
         excludes: [Info.plist, Resources, "*.entitlements", "*.plist"]
-      - Mac/Shared/SpeechMessages.swift
+      - Mac/Shared
       - Extension/SynthWorker.swift
       - Sources/BoostCore
       - Sources/CSonic/sonic.c
@@ -251,4 +254,22 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Mac/SpeechService/VoAssistSpeechService.entitlements
         ENABLE_APP_SANDBOX: NO
         ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+  VoAssistNativeSpeechService:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Mac/SpeechService
+        excludes: [Info.plist, Resources, "*.entitlements", "*.plist"]
+      - Mac/Shared
+      - Extension/SynthWorker.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.native
+        INFOPLIST_FILE: Mac/SpeechService/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
+        ENABLE_APP_SANDBOX: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) NATIVE_SPEECH_SERVICE
         SKIP_INSTALL: YES

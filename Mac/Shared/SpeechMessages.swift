@@ -3,25 +3,9 @@ import Foundation
 /// IPC 版本独立于方案文件格式；升级后旧客户端会得到明确的兼容性错误。
 enum SpeechServiceIdentity {
     static let name = "com.zdyi.voassist.mac.voice.speech"
+    static let nativeName = "com.zdyi.voassist.mac.voice.native"
     static let plist = name + ".plist"
     static let version = 1
-}
-
-struct SpeechCatalog: Codable {
-    var voices: [VoiceEntry]
-    var nativeIDs: Set<String>
-    var scriptIDs: Set<String>
-    var warning: String?
-    var revision = UUID()
-
-    static func select(native: [VoiceEntry], script: [VoiceEntry], warning: String? = nil) -> SpeechCatalog {
-        let source = script.count >= native.count ? script : native
-        // 保留既有防递归保护；不按 Siri 的名称、质量或 identifier 结构选择后端。
-        var seen = Set<String>()
-        let voices = source.filter { VoiceEntry.isWrappable($0.id) && seen.insert($0.id).inserted }
-            .sorted { ($0.lang, $0.name, $0.id) < ($1.lang, $1.name, $1.id) }
-        return SpeechCatalog(voices: voices, nativeIDs: Set(native.map(\.id)), scriptIDs: Set(script.map(\.id)), warning: warning)
-    }
 }
 
 /// 接收音频的有界队列；读线程等待时，XPC 和管道读线程仍可接收取消、错误与完成。

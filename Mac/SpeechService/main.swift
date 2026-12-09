@@ -31,7 +31,14 @@ private final class SpeechSession: NSObject, SpeechRendering {
     func catalogue(_ refresh: Bool, reply: @escaping (Data?, String?) -> Void) {
         guard isCompatible else { reply(nil, "请先完成语音服务版本检查。"); return }
         DispatchQueue.global(qos: .userInitiated).async {
-            do { reply(try JSONEncoder().encode(SpeechCatalogStore.shared.catalogue(refresh: refresh)), nil) }
+            do {
+                #if NATIVE_SPEECH_SERVICE
+                let catalogue = NativeOrRemoteSpeechBackend.catalogue(refresh: refresh)
+                #else
+                let catalogue = SpeechCatalogStore.shared.catalogue(refresh: refresh)
+                #endif
+                reply(try JSONEncoder().encode(catalogue), nil)
+            }
             catch { reply(nil, error.localizedDescription) }
         }
     }
@@ -140,7 +147,13 @@ private final class SpeechSession: NSObject, SpeechRendering {
 
 private final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        #if NATIVE_SPEECH_SERVICE
+        // 内嵌 XPC 由系统绑定到宿主；沙盒中不能使用按 PID 查询其他进程签名的 API。
+        guard connection.effectiveUserIdentifier == getuid() else { return false }
+        let manages = false
+        #else
         guard let manages = ClientIdentity.authorize(connection) else { return false }
+        #endif
         let session = SpeechSession(connection, managesService: manages)
         connection.exportedInterface = NSXPCInterface(with: SpeechRendering.self)
         connection.exportedObject = session
@@ -151,10 +164,18 @@ private final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     }
 }
 
+#if NATIVE_SPEECH_SERVICE
+SystemVoice.configureBackend { NativeOrRemoteSpeechBackend() }
+#else
 SystemVoice.configureBackend { HybridSpeechBackend() }
+#endif
 signal(SIGPIPE, SIG_IGN)
 private let delegate = ServiceDelegate()
+#if NATIVE_SPEECH_SERVICE
+let listener = NSXPCListener.service()
+#else
 let listener = NSXPCListener(machServiceName: SpeechServiceIdentity.name)
+#endif
 listener.delegate = delegate
 listener.resume()
 

@@ -5,7 +5,9 @@ final class SpeechBackendTests: XCTestCase {
     final class FakeBackend: SpeechBackend {
         var requests: [SpeechBackendRequest] = []
         var missing = Set<String>()
+        var resolved: [String] = []
         func resolve(_ entry: VoiceEntry) throws -> ResolvedSpeechVoice {
+            resolved.append(entry.id)
             if missing.contains(entry.id) { throw SpeechBackendError("所选声音不存在") }
             return ResolvedSpeechVoice(entry: entry)
         }
@@ -49,6 +51,52 @@ final class SpeechBackendTests: XCTestCase {
         XCTAssertEqual(result, .noVoice)
         XCTAssertTrue(backend.requests.isEmpty)
         XCTAssertEqual(other.lastError, "所选声音不存在")
+    }
+    func testUnusedMissingSecondaryDoesNotPreventChineseInAnyPipeline() {
+        checkSecondaryUsage(text: "打开设置", expectsSecondary: false)
+    }
+    func testUsedMissingSecondaryFailsBeforeAudioInAnyPipeline() {
+        checkSecondaryUsage(text: "打开 Settings", expectsSecondary: true)
+    }
+    func testRulesRemovingEnglishDoNotRequireMissingSecondary() {
+        checkSecondaryUsage(text: "打开 Settings", rules: RuleBook([ReadingRule(find: "Settings", replace: "设置")]), expectsSecondary: false)
+    }
+    func testRulesIntroducingEnglishRequireSecondary() {
+        checkSecondaryUsage(text: "打开设置", rules: RuleBook([ReadingRule(find: "设置", replace: "Settings")]), expectsSecondary: true)
+    }
+    private func checkSecondaryUsage(text: String, rules: RuleBook = RuleBook([]), expectsSecondary: Bool,
+                                     file: StaticString = #filePath, line: UInt = #line) {
+        for pipeline in 0..<3 {
+            let backend = FakeBackend()
+            backend.missing.insert("missing")
+            SystemVoice.configureBackend { backend }
+            let scheme = VoiceScheme(name: "双语", main: VoiceEntry(id: "main", name: "主声音", lang: "zh-CN"),
+                                     secondary: VoiceEntry(id: "missing", name: "副声音", lang: "en-US"))
+            let main = SystemVoice(), other = SystemVoice()
+            var samples: [Float] = []
+            let result: BoostSynthesis.Status
+            let ssml = "<speak>\(text)</speak>"
+            switch pipeline {
+            case 0:
+                result = BoostSynthesis.run(ssml: ssml, scheme: scheme, settings: BoostSettings(), rules: rules,
+                                            voice: main, isCancelled: { false }) { samples += $0 }
+            case 1:
+                result = BoostSynthesis.runPieces(ssml: ssml, scheme: scheme, settings: BoostSettings(), rules: rules,
+                                                  main: main, other: other, isCancelled: { false }) { samples += $0 }
+            default:
+                result = BoostSynthesis.runPerVoice(ssml: ssml, scheme: scheme, settings: BoostSettings(), rules: rules,
+                                                    main: main, other: other, isCancelled: { false }) { samples += $0 }
+            }
+            XCTAssertEqual(backend.resolved.contains("missing"), expectsSecondary, "pipeline \(pipeline)", file: file, line: line)
+            XCTAssertEqual(result, expectsSecondary ? .noVoice : .ok, file: file, line: line)
+            if expectsSecondary {
+                XCTAssertTrue(samples.isEmpty, file: file, line: line)
+                XCTAssertTrue(backend.requests.isEmpty, file: file, line: line)
+            } else {
+                XCTAssertTrue(samples.contains { abs($0) > 0.001 }, file: file, line: line)
+                XCTAssertFalse(backend.requests.isEmpty, file: file, line: line)
+            }
+        }
     }
     func testCancelledRequestProducesNoAudio() throws {
         let backend = FakeBackend()

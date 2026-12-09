@@ -101,28 +101,29 @@ xcodebuild -project VoAssist.xcodeproj \
   build
 ```
 
-在已登录的 Mac 桌面终端执行。若系统请求使用证书私钥，在系统窗口中允许；遇到 `errSecInternalComponent` 时先检查登录钥匙串是否解锁，以及当前终端是否允许钥匙串交互。也可打开 `VoAssist.xcodeproj`，选择 **VoAssistMac / My Mac**，为三个目标配置同一团队和开发证书后构建。重新运行 XcodeGen 会覆盖仅在生成工程中做的修改。
+在已登录的 Mac 桌面终端执行。若系统请求使用证书私钥，在系统窗口中允许；遇到 `errSecInternalComponent` 时先检查登录钥匙串是否解锁，以及当前终端是否允许钥匙串交互。也可打开 `VoAssist.xcodeproj`，选择 **VoAssistMac / My Mac**，为四个目标配置同一团队和开发证书后构建。重新运行 XcodeGen 会覆盖仅在生成工程中做的修改。
 
 产物位于 `build/LocalSigned/Build/Products/Release/旁白助手.app`。`VoAssistMac` scheme 会自动构建、签名并嵌入以下组件，**无需另建服务安装包，也不要单独复制 appex 或服务文件**：
 
 | 组件 | App 内位置 | 用途 |
 | --- | --- | --- |
 | `VoAssistMacVoice` | `Contents/PlugIns/VoAssistMacVoice.appex` | 沙盒语音扩展，供系统旁白选择方案 |
+| `VoAssistNativeSpeechService` | `Contents/PlugIns/VoAssistMacVoice.appex/Contents/XPCServices/VoAssistNativeSpeechService.xpc` | 随扩展按需启动的沙盒合成服务，普通声音不依赖后台服务注册 |
 | `VoAssistSpeechService` | `Contents/Library/VoAssistSpeech/VoAssistSpeechService` | 非沙盒后台服务，处理声音枚举与合成 |
 | `TTSService.swift` | `Contents/Library/VoAssistSpeech/TTSService.swift` | 服务共享的常驻 Swift 脚本，补充原生路径不可见的声音 |
 | LaunchAgent 配置 | `Contents/Library/LaunchAgents/com.zdyi.voassist.mac.voice.speech.plist` | 由助手通过 `SMAppService` 注册与注销 |
 
-Mac App Group 自动采用 `<Team ID>.com.zdyi.voassist.mac`，App、appex 和服务必须使用同一签名团队。设置助手与后台服务为非沙盒，语音 appex 保留沙盒；不要给设置助手重新启用 App Sandbox，否则系统会拒绝注册非沙盒服务。当前配置用于本机使用及独立分发。
+Mac App Group 自动采用 `<Team ID>.com.zdyi.voassist.mac`，App、appex 和两个服务必须使用同一签名团队。设置助手与独立后台服务为非沙盒，语音 appex 和内嵌 XPC 服务保留沙盒；不要给设置助手重新启用 App Sandbox，否则系统会拒绝注册非沙盒服务。当前配置用于本机使用及独立分发。
 
 本机测试直接复制完整 App 即可，无需构建 `VoAssistMacInstaller`。后者是另一个分发目标，需要预先准备完整助手 ZIP；其打包与公证步骤见[开发笔记](docs/开发笔记.md#原生-macos)。`CODE_SIGNING_ALLOWED=NO` 仅适用于编译检查，不应把该产物当作完整运行验证。
 
 ### 简短使用说明
 
 1. 将完整的 `旁白助手.app` 放到 `/Applications`，打开一次。助手会注册后台服务；在“使用说明与诊断 → 后台服务”确认“已启用”，若提示等待批准，前往系统后台设置允许运行。
-2. 点击“新建方案…”，选择主声音和可选的副声音，试听后保存。每个方案最多两种声音。同语言下的重名声音会附加变体标记，例如 `gryphon` / `gryphon-neural`，可分别试听比较。下载新声音后点“刷新可用声音”。
+2. 声音列表按 identifier 合并原生和脚本两份枚举，不遗漏任一边独有的声音。点击“新建方案…”，选择主声音和可选的副声音，试听后保存。每个方案最多两种声音。同语言下的重名声音会附加变体标记，例如 `gryphon` / `gryphon-neural`，可分别试听比较。下载新声音后点“刷新可用声音”。
 3. 在“旁白实用工具 → 语音”中选择保存的方案。助手主界面选择方案只用于编辑、调速和试听，不会切换旁白当前使用的声音。
-4. 设置 App 可以退出。服务注册后由系统管理，旁白请求时按需启动；Swift 脚本启动后常驻复用。当前服务只支持登录后的用户会话，不支持开机登录前界面。
-5. 更新前退出助手并保留旧版备份；若更新了服务代码，可在助手中先停用并卸载服务，再退出、替换 App、重新启用。卸载时同样先切换到系统声音并卸载后台服务，再退出并删除 App。更换签名团队前先导出自定义方案和规则，因为 App Group 会随团队改变。
+4. 设置 App 可以退出。普通声音通过扩展内嵌的 XPC 服务朗读，不要求先打开设置 App 或启用独立后台服务。脚本声音需要独立服务已注册并获系统批准，旁白请求时按需启动；Swift 脚本启动后常驻复用。当前服务只支持登录后的用户会话，不支持开机登录前界面。
+5. 更新前先将旁白切换为系统自带声音，再退出助手并保留旧版备份；若更新了服务代码，可在助手中先停用并卸载服务，再退出、替换 App、重新启用。卸载时同样先切换到系统声音并卸载后台服务，再退出并删除 App。更换签名团队前先导出自定义方案和规则，因为 App Group 会随团队改变。
 
 如果由早期沙盒版升级后仍提示 `Operation not permitted`，即使新进程已确认非沙盒，系统也可能保留旧判断；本机实测重启 Mac 后恢复。服务显示“已启用”只表示注册成功，首次配置后仍应检查声音列表、单独/混合试听，以及实际旁白的连续朗读和打断续读。
 

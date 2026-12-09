@@ -14,6 +14,10 @@ final class InstallTests: XCTestCase {
         let agents = contents.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
         try files.createDirectory(at: helper, withIntermediateDirectories: true)
         try files.createDirectory(at: agents, withIntermediateDirectories: true)
+        let native = contents.appendingPathComponent("PlugIns/VoAssistMacVoice.appex/Contents/XPCServices/VoAssistNativeSpeechService.xpc/Contents/MacOS/VoAssistNativeSpeechService")
+        try files.createDirectory(at: native.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: native)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: native.path)
         let executable = helper.appendingPathComponent("VoAssistSpeechService")
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
@@ -48,18 +52,23 @@ final class InstallTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: installed.path))
         XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("existing")), Data([42]))
         try files.removeItem(at: legacy)
-        // 主 App 标识正确，但常驻脚本漏打包时也必须拒绝安装。
-        try files.removeItem(at: helper.appendingPathComponent("TTSService.swift"))
-        let incomplete = root.appendingPathComponent("incomplete.zip")
-        let pack = Process()
-        pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        pack.arguments = ["-c", "-k", "--keepParent", app.path, incomplete.path]
-        try pack.run(); pack.waitUntilExit()
-        XCTAssertEqual(pack.terminationStatus, 0)
-        XCTAssertThrowsError(try installAssistant(incomplete, in: applications)) { error in
-            XCTAssertEqual((error as NSError).code, NSFileReadCorruptFileError)
+        // 任一必需组件漏打包，均不能将不完整 App 发布到目标目录。
+        for (index, missing) in [native, helper.appendingPathComponent("TTSService.swift")].enumerated() {
+            let original = try Data(contentsOf: missing)
+            try files.removeItem(at: missing)
+            let incomplete = root.appendingPathComponent("incomplete-\(index).zip")
+            let pack = Process()
+            pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            pack.arguments = ["-c", "-k", "--keepParent", app.path, incomplete.path]
+            try pack.run(); pack.waitUntilExit()
+            XCTAssertEqual(pack.terminationStatus, 0)
+            XCTAssertThrowsError(try installAssistant(incomplete, in: applications)) { error in
+                XCTAssertEqual((error as NSError).code, NSFileReadCorruptFileError)
+            }
+            XCTAssertFalse(files.fileExists(atPath: installed.path))
+            try original.write(to: missing)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: missing.path)
         }
-        XCTAssertFalse(files.fileExists(atPath: installed.path))
         try Data("invalid".utf8).write(to: archive)
         XCTAssertThrowsError(try installAssistant(archive, in: applications))
         XCTAssertFalse(files.fileExists(atPath: installed.path))

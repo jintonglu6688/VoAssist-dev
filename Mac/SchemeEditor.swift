@@ -171,7 +171,7 @@ struct SchemeEditor: View {
     private func loadVoices() {
         loading = true
         Task {
-            let result = await Task.detached { Result { try RemoteSpeechBackend.catalogue(refresh: true) } }.value
+            let result = await Task.detached { Result<SpeechCatalog, Error> { NativeOrRemoteSpeechBackend.catalogue(refresh: true) } }.value
             switch result {
             case .success(let catalogue):
                 voices = catalogue.voices

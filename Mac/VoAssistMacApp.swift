@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct VoAssistMacApp: App {
-    init() { SystemVoice.configureBackend { RemoteSpeechBackend() } }
+    init() { SystemVoice.configureBackend { NativeOrRemoteSpeechBackend() } }
     var body: some Scene {
         Window("旁白助手", id: "settings") {
             MacSettings()

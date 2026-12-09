@@ -8,7 +8,11 @@ enum ClientIdentity {
         var guest: SecCode?
         let attributes = [kSecGuestAttributePid: NSNumber(value: connection.processIdentifier)] as CFDictionary
         guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else { return nil }
-        let candidates: [(URL, Bool)] = [(appURL, true), (appURL.appendingPathComponent("Contents/PlugIns/VoAssistMacVoice.appex"), false)]
+        let extensionURL = appURL.appendingPathComponent("Contents/PlugIns/VoAssistMacVoice.appex")
+        let candidates: [(URL, Bool)] = [
+            (appURL, true), (extensionURL, false),
+            (extensionURL.appendingPathComponent("Contents/XPCServices/VoAssistNativeSpeechService.xpc"), false)
+        ]
         for (url, manages) in candidates {
             var code: SecStaticCode?, requirement: SecRequirement?
             guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
