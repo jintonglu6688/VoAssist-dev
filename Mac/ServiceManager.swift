@@ -8,6 +8,8 @@ import SwiftUI
     @Published private(set) var message: String?
     @Published private(set) var busy = false
     @Published private(set) var canEnable = false
+    @Published private(set) var canRestart = false
+    @Published private(set) var canUninstall = false
     private var agent: SMAppService { SMAppService.agent(plistName: SpeechServiceIdentity.plist) }
     private let disabledKey = "speechServiceExplicitlyDisabled"
     private var restartID: UUID?
@@ -24,8 +26,11 @@ import SwiftUI
 
     func refresh() {
         canEnable = false
+        let registration = agent.status
+        canUninstall = registration == .enabled || registration == .requiresApproval
+        canRestart = registration == .enabled && missingServiceFiles.isEmpty
         guard missingServiceFiles.isEmpty else { status = "服务文件缺失，请重新安装完整 App"; return }
-        switch agent.status {
+        switch registration {
         case .enabled: status = "已启用"
         case .requiresApproval: status = "等待系统允许后台运行"
         case .notRegistered: status = "未启用"; canEnable = true
@@ -62,6 +67,8 @@ import SwiftUI
     func openSettings() { SMAppService.openSystemSettingsLoginItems() }
     func restart() {
         guard !busy else { return }
+        refresh()
+        guard canRestart else { return }
         busy = true
         let operation = UUID()
         restartID = operation
@@ -82,6 +89,8 @@ import SwiftUI
     }
     func uninstall() async {
         guard !busy else { return }
+        refresh()
+        guard canUninstall else { return }
         busy = true; defer { busy = false; refresh() }
         do {
             // launchd 注销会结束服务，脚本的 stdin 随之关闭；脚本收到 EOF 后自行退出。
@@ -104,10 +113,11 @@ struct SpeechServiceSettings: View {
                 Button("启用服务") { manager.enable() }
                     .disabled(!manager.canEnable)
                 Button("重启语音引擎") { manager.restart() }
+                    .disabled(!manager.canRestart)
                 Button("系统后台设置") { manager.openSettings() }
             }.disabled(manager.busy)
             Button("停用并卸载后台服务…", role: .destructive) { confirmUninstall = true }
-                .disabled(manager.busy)
+                .disabled(manager.busy || !manager.canUninstall)
                 .confirmationDialog("卸载后台语音服务？", isPresented: $confirmUninstall) {
                     Button("卸载服务", role: .destructive) { Task { await manager.uninstall() } }
                 } message: { Text("请先在旁白实用工具中切换到其他声音。卸载将停止朗读，保留方案和规则。") }
