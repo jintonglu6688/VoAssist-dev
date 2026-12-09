@@ -75,6 +75,59 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 
 ## 原生 Mac 开发版
 
+### 从源码构建（包含独立语音服务）
+
+Mac 代码在 `feature/native-macos` 分支。需要完整 Xcode、XcodeGen，以及本机可用的 Swift 工具链；本轮实测环境为 Apple 芯片、macOS 27.2.1、Xcode 27.2。工程部署目标为 macOS 13，但 Siri 声音是否可用取决于系统版本及已安装的声音资源。
+
+```sh
+git clone --branch feature/native-macos https://github.com/yxycode17/VoAssist-dev.git
+cd VoAssist-dev
+brew install xcodegen
+xcodegen generate
+swift test
+```
+
+在 Xcode → Settings → Accounts 登录自己的 Apple ID，通过 Manage Certificates 创建或选择 `Apple Development` 证书。证书和私钥保存在本机钥匙串，不需要仓库作者的证书。免费账号的开发证书已在本机验证通过；这不代表具备 Developer ID 分发或公证资格。
+
+执行 `security find-identity -v -p codesigning` 查看有效证书，将下面的 `YOUR_CERTIFICATE_SHA1` 换成所选证书的 SHA-1，`YOUR_TEAM_ID` 换成该证书所属团队的 Team ID。证书显示名称末尾括号里的编号不一定是 Team ID。仓库默认的 `DEVELOPMENT_TEAM` 是原作者的配置，下面的命令会覆盖它，不必把个人团队信息提交到仓库。
+
+```sh
+xcodebuild -project VoAssist.xcodeproj \
+  -scheme VoAssistMac -configuration Release \
+  -derivedDataPath build/LocalSigned \
+  DEVELOPMENT_TEAM=YOUR_TEAM_ID \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY=YOUR_CERTIFICATE_SHA1 \
+  build
+```
+
+在已登录的 Mac 桌面终端执行。若系统请求使用证书私钥，在系统窗口中允许；遇到 `errSecInternalComponent` 时先检查登录钥匙串是否解锁，以及当前终端是否允许钥匙串交互。也可打开 `VoAssist.xcodeproj`，选择 **VoAssistMac / My Mac**，为三个目标配置同一团队和开发证书后构建。重新运行 XcodeGen 会覆盖仅在生成工程中做的修改。
+
+产物位于 `build/LocalSigned/Build/Products/Release/旁白助手.app`。`VoAssistMac` scheme 会自动构建、签名并嵌入以下组件，**无需另建服务安装包，也不要单独复制 appex 或服务文件**：
+
+| 组件 | App 内位置 | 用途 |
+| --- | --- | --- |
+| `VoAssistMacVoice` | `Contents/PlugIns/VoAssistMacVoice.appex` | 沙盒语音扩展，供系统旁白选择方案 |
+| `VoAssistSpeechService` | `Contents/Library/VoAssistSpeech/VoAssistSpeechService` | 非沙盒后台服务，处理声音枚举与合成 |
+| `TTSService.swift` | `Contents/Library/VoAssistSpeech/TTSService.swift` | 服务共享的常驻 Swift 脚本，补充原生路径不可见的声音 |
+| LaunchAgent 配置 | `Contents/Library/LaunchAgents/com.zdyi.voassist.mac.voice.speech.plist` | 由助手通过 `SMAppService` 注册与注销 |
+
+Mac App Group 自动采用 `<Team ID>.com.zdyi.voassist.mac`，App、appex 和服务必须使用同一签名团队。设置助手与后台服务为非沙盒，语音 appex 保留沙盒；不要给设置助手重新启用 App Sandbox，否则系统会拒绝注册非沙盒服务。当前配置用于本机使用及独立分发。
+
+本机测试直接复制完整 App 即可，无需构建 `VoAssistMacInstaller`。后者是另一个分发目标，需要预先准备完整助手 ZIP；其打包与公证步骤见[开发笔记](docs/开发笔记.md#原生-macos)。`CODE_SIGNING_ALLOWED=NO` 仅适用于编译检查，不应把该产物当作完整运行验证。
+
+### 简短使用说明
+
+1. 将完整的 `旁白助手.app` 放到 `/Applications`，打开一次。助手会注册后台服务；在“使用说明与诊断 → 后台服务”确认“已启用”，若提示等待批准，前往系统后台设置允许运行。
+2. 点击“新建方案…”，选择主声音和可选的副声音，试听后保存。每个方案最多两种声音。同语言下的重名声音会附加变体标记，例如 `gryphon` / `gryphon-neural`，可分别试听比较。下载新声音后点“刷新可用声音”。
+3. 在“旁白实用工具 → 语音”中选择保存的方案。助手主界面选择方案只用于编辑、调速和试听，不会切换旁白当前使用的声音。
+4. 设置 App 可以退出。服务注册后由系统管理，旁白请求时按需启动；Swift 脚本启动后常驻复用。当前服务只支持登录后的用户会话，不支持开机登录前界面。
+5. 更新前退出助手并保留旧版备份；若更新了服务代码，可在助手中先停用并卸载服务，再退出、替换 App、重新启用。卸载时同样先切换到系统声音并卸载后台服务，再退出并删除 App。更换签名团队前先导出自定义方案和规则，因为 App Group 会随团队改变。
+
+如果由早期沙盒版升级后仍提示 `Operation not permitted`，即使新进程已确认非沙盒，系统也可能保留旧判断；本机实测重启 Mac 后恢复。服务显示“已启用”只表示注册成功，首次配置后仍应检查声音列表、单独/混合试听，以及实际旁白的连续朗读和打断续读。
+
+### 详细操作
+
 使用公开分发的安装器时，解压 ZIP，打开“安装旁白助手”，按回车选择“安装”。安装器会将“旁白助手”放入系统“应用程序”文件夹并打开它。已有同名应用或旧版 `VoAssistMac.app` 时，安装器会提示并停止。当前账户需要能写入“应用程序”文件夹。
 
 1. 打开 Mac 版旁白助手，点“新建方案…”（⌘N），选择主声音，再按需要选择副声音。可以用中文读正文、英文读外文，也可以反过来，或只用主声音。名称留空时使用主声音的名字。两种语速都以旁白当前语速为基准，分别可设为 0.5–6 倍，例如中文 2 倍、英文 0.8 倍。可以自己输入文字，点“试听例句”听效果。按回车保存，或按 Esc 放弃本次编辑。
@@ -88,7 +141,7 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 
 8. 在“分享与导入…”选择只导出方案、只导出规则或两者一起，可复制为文字、保存为 `.voassist` 文件或用系统分享菜单发送。可从剪贴板、文件或 Finder 的“打开方式”导入。导入会追加方案，保留原旁白声音的编号，跳过效果相同的规则。两端的内置声音会按标识匹配；本机没有的声音会在导入结果中提示。文件保留 Mac 的独立语速，在 iOS 上朗读仍采用 iOS 版的语速设置。
 
-用 `xcodegen generate` 生成同一个工程，选择 **VoAssistMac** scheme 和 **My Mac**，为 Mac 宿主、语音扩展、语音服务选择同一个 Apple Development 团队后构建。Mac App Group 按签名团队派生，不需要修改 iOS 标识。部署目标为 macOS 13，本地系统集成测试环境为 Apple 芯片、macOS 26.7.3。[Mac 平台开发笔记](docs/开发笔记.md#原生-macos)
+更多架构、测试与分发细节见[Mac 平台开发笔记](docs/开发笔记.md#原生-macos)。
 
 构建 41 将 Mac 合成迁移到独立后台服务。助手首次打开时注册服务；如果系统要求批准，在“使用说明与诊断 → 后台服务”打开系统设置并允许后台运行。服务共享一个常驻 Swift 脚本进程，普通声音直接合成，只有脚本可见的声音通过脚本合成，声音菜单采用两种枚举中较完整的一份。脚本声音需要本机可用的 Xcode Command Line Tools；缺少工具链时显示错误并保留原生声音列表。声音不可用时需要重新选择，不会静默替换为其他声音。
 
