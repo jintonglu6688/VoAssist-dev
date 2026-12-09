@@ -15,12 +15,12 @@ final class RemoteSpeechBackend: NSObject, SpeechBackend, SpeechPlayback {
             c.remoteObjectInterface = NSXPCInterface(with: SpeechRendering.self)
             c.exportedInterface = NSXPCInterface(with: SpeechPlayback.self)
             c.exportedObject = PlaybackReceiver(self)
-            c.interruptionHandler = { [weak self] in self?.disconnected("语音服务已中断，请重新朗读。") }
-            c.invalidationHandler = { [weak self] in self?.disconnected("语音服务不可用，请在“后台服务”中检查状态。") }
+            c.interruptionHandler = { [weak self] in self?.disconnected(L10n.text("语音服务已中断，请重新朗读。")) }
+            c.invalidationHandler = { [weak self] in self?.disconnected(L10n.text("语音服务不可用，请在“后台服务”中检查状态。")) }
             c.resume(); connection = c
         }
         return connection!.remoteObjectProxyWithErrorHandler { [weak self] error in
-            self?.disconnected("无法连接语音服务：\(error.localizedDescription)")
+            self?.disconnected(L10n.text("无法连接语音服务：\(error.localizedDescription)"))
         } as! SpeechRendering
     }
     private func disconnected(_ message: String) {
@@ -47,10 +47,10 @@ final class RemoteSpeechBackend: NSObject, SpeechBackend, SpeechPlayback {
                 if let data = event.metadata { return try JSONDecoder().decode(SpeechCatalog.self, from: data) }
             }
         }
-        throw SpeechBackendError("读取声音列表超时，请检查后台服务状态。")
+        throw SpeechBackendError(L10n.text("读取声音列表超时，请检查后台服务状态。"))
     }
     func resolve(_ entry: VoiceEntry) throws -> ResolvedSpeechVoice {
-        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError("不能使用语音扩展作为底层声音。") }
+        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError(L10n.text("不能使用语音扩展作为底层声音。")) }
         // 服务端在每次合成时精确解析；此处无需在沙盒中创建 AVSpeechSynthesisVoice。
         return ResolvedSpeechVoice(entry: entry)
     }
@@ -78,12 +78,12 @@ final class RemoteSpeechBackend: NSObject, SpeechBackend, SpeechPlayback {
                 case "done": return .done
                 case "cancelled": return .cancelled
                 case "rejected": return .rejected
-                case "timedOut": throw SpeechBackendError("声音合成超时。")
+                case "timedOut": throw SpeechBackendError(L10n.text("声音合成超时。"))
                 default: break
                 }
             }
             if Date().timeIntervalSince(news) > max(request.timeout, 35) {
-                proxy.cancel(generation: token); throw SpeechBackendError("语音服务响应超时。")
+                proxy.cancel(generation: token); throw SpeechBackendError(L10n.text("语音服务响应超时。"))
             }
         }
     }

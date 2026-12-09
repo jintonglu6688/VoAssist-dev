@@ -138,6 +138,8 @@ targets:
       - Mac/DraftPreview.swift
       - Mac/ReadingRulesView.swift
       - Mac/MacHelpView.swift
+      - path: Mac/Localization
+        buildPhase: resources
       - App/ExtensionProbe.swift
       - Sources/BoostCore
       - Sources/CSonic/sonic.c

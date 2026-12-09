@@ -80,10 +80,40 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         return match(language) ?? match(fallbackLanguage) ?? .main
     }
 
-    public var hasDuplicateLanguages: Bool {
-        let languages = RunVoice.allCases.compactMap { entry(for: $0).map { LanguageRuns.languageGroup($0.lang) } }
-        return Set(languages).count != languages.count
+    /// 按主语音、副语音 1、副语音 2 的顺序保留每种语言的首个语音。
+    public var duplicateVoiceRoles: [RunVoice] {
+        var used = Set<String>()
+        return RunVoice.allCases.filter { role in
+            guard let voice = entry(for: role) else { return false }
+            return !used.insert(LanguageRuns.languageGroup(voice.lang)).inserted
+        }
     }
+
+    public var hasDuplicateLanguages: Bool { !duplicateVoiceRoles.isEmpty }
+
+    #if os(macOS)
+    /// 选择新主声音时先查询冲突，确认前不改动草稿或实时试用。
+    public func mainVoiceConflicts(with voice: VoiceEntry) -> [RunVoice] {
+        let language = LanguageRuns.languageGroup(voice.lang)
+        return [RunVoice.other, .third].filter { role in
+            entry(for: role).map { LanguageRuns.languageGroup($0.lang) == language } ?? false
+        }
+    }
+
+    /// 只在用户确认后替换主声音；保留其他语言和方案参数，重新测量音量平衡。
+    public func replacingMain(with voice: VoiceEntry) -> VoiceScheme {
+        guard voice != main else { return self }
+        var updated = self
+        updated.main = voice
+        for role in mainVoiceConflicts(with: voice) {
+            if role == .other { updated.secondary = nil }
+            if role == .third { updated.third = nil }
+        }
+        updated.secondaryGainDB = nil
+        updated.thirdGainDB = nil
+        return updated
+    }
+    #endif
 
     public func relativeRate(for role: RunVoice) -> Double {
         role == .other ? secondaryRate : role == .third ? thirdRate : 1
@@ -208,16 +238,21 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         case unreadable = "无法读取共享方案，请重试。"
         case changed = "方案已变更，请关闭编辑窗口并重新打开。"
         case emptyName = "请输入方案名称。"
+        case missingMainVoice = "请选择主语音。"
         case duplicateLanguage = "同一方案不能包含重复语言的声音（简繁中文和粤语视为同一种语言）。"
         case duplicateName = "已有同名方案，请换一个名称。"
         case writeFailed = "方案保存失败，请检查共享方案是否可写。"
-        var errorDescription: String? { rawValue }
+        var errorDescription: String? { L10n.lookup(rawValue) }
     }
 
     /// Edit against the version shown in the window and preserve every other scheme in the shared file.
     static func store(_ draft: VoiceScheme, replacing original: VoiceScheme? = nil) throws -> [VoiceScheme] {
         try changeList { list in
             var scheme = draft
+            guard VoiceEntry.isWrappable(scheme.main.id),
+                  !scheme.main.lang.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw EditError.missingMainVoice
+            }
             guard !scheme.hasDuplicateLanguages else { throw EditError.duplicateLanguage }
             scheme.name = scheme.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !scheme.name.isEmpty else { throw EditError.emptyName }

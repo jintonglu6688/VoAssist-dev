@@ -157,7 +157,7 @@ final class SynthWorker {
         log.notice("VOASSIST-SSML \(job.scheme.name, privacy: .public) | \(String(job.ssml.prefix(400)), privacy: .public)")
         #endif
         // the voice the scheme asks for, and the one the extension really gets
-        log.notice("VOASSIST-VOICE \(job.scheme.name, privacy: .public): main \(job.scheme.main.id, privacy: .public) -> \(self.voice.resolve(job.scheme.main)?.identifier ?? "nil", privacy: .public); secondary \(job.scheme.secondary?.id ?? "-", privacy: .public) -> \(job.scheme.secondary.flatMap { self.voice.resolve($0)?.identifier } ?? "-", privacy: .public)")
+        log.notice("VOASSIST-VOICE \(job.scheme.name, privacy: .public): main \(job.scheme.main.id, privacy: .public) -> \(self.voice.resolve(job.scheme.main)?.identifier ?? "nil", privacy: .public); secondary \(job.scheme.secondary?.id ?? "-", privacy: .public) -> \(job.scheme.secondary.flatMap { self.otherVoice.resolve($0)?.identifier } ?? "-", privacy: .public); third \(job.scheme.third?.id ?? "-", privacy: .public) -> \(job.scheme.third.flatMap { self.thirdVoice.resolve($0)?.identifier } ?? "-", privacy: .public)")
         #endif
         let settings = BoostSettings.shared()
         #if LATENCY_PROBE
@@ -195,13 +195,13 @@ final class SynthWorker {
     /// only its length), and how long each step took.
     private func record(_ job: Job, status: BoostSynthesis.Status, started t0: Date, firstAudio: Date?, waits: Int?) {
         func ms(_ a: Date, _ b: Date) -> Int { Int(b.timeIntervalSince(a) * 1000) }
-        func voices(_ e: VoiceEntry?) -> String { e.map { "\($0.id) -> \(voice.resolve($0)?.identifier ?? "none")" } ?? "none" }
+        func voices(_ e: VoiceEntry?, synth: SystemVoice) -> String { e.map { "\($0.id) -> \(synth.resolve($0)?.identifier ?? "none")" } ?? "none" }
         let s = job.scheme
         let request = SSML.parse(job.ssml)
         // VoiceOver's own SSML, when what it reads may be recorded: how it marks up a request (bookmarks, languages ...)
         if DiagnosticLog.recordsSpeech { DiagnosticLog.write("request #\(job.gen) ssml: \(job.ssml.prefix(800))") }
         DiagnosticLog.write("request #\(job.gen) for \(job.voice)")
-        DiagnosticLog.write("request #\(job.gen) \"\(s.name)\": main \(voices(s.main)), secondary \(voices(s.secondary)); VoiceOver rate \(Int((request.rate * 100).rounded()))%, boost \(s.boost), numbers \(s.numbers.rawValue), rules \(s.useRules ? "on" : "off"); \(DiagnosticLog.speech(request.segments.map(\.text).joined(separator: " ")))")
+        DiagnosticLog.write("request #\(job.gen) \"\(s.name)\": main \(voices(s.main, synth: voice)), secondary \(voices(s.secondary, synth: otherVoice)), third \(voices(s.third, synth: thirdVoice)); VoiceOver rate \(Int((request.rate * 100).rounded()))%, boost \(s.boost), numbers \(s.numbers.rawValue), rules \(s.useRules ? "on" : "off"); \(DiagnosticLog.speech(request.segments.map(\.text).joined(separator: " ")))")
         let cache = SoundCache.shared.counts
         let how = (plainText ? "plain text" : "SSML pieces") + ", a synthesizer per voice, "
             + (waits.map { "waited for playback \($0) times" } ?? "all at once") + ", sound cache \(cache.hits) hits / \(cache.misses) misses so far"

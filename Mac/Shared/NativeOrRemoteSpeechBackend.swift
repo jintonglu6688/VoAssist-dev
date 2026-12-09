@@ -5,7 +5,7 @@ import Foundation
 final class NativeOrRemoteSpeechBackend: SpeechBackend {
     private let remote = RemoteSpeechBackend()
     func resolve(_ entry: VoiceEntry) throws -> ResolvedSpeechVoice {
-        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError("不能使用语音扩展作为底层声音。") }
+        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError(L10n.text("不能使用语音扩展作为底层声音。")) }
         if NativeVoiceCatalog.shared.entries().contains(where: { $0.id == entry.id }),
            let native = AVSpeechSynthesisVoice(identifier: entry.id), native.identifier == entry.id {
             return ResolvedSpeechVoice(entry: entry, native: native)

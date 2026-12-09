@@ -7,12 +7,12 @@ enum Languages {
 
     static func name(_ code: String) -> String {
         switch code {
-        case "zh-CN": return "简体中文 · 普通话"
-        case "zh-TW": return "繁体中文 · 台湾"
-        case "yue-HK", "zh-HK": return "繁体中文 · 粤语（香港）"
-        case "en-US": return "英语（美国）"
-        case "en-GB": return "英语（英国）"
-        default: return Locale.current.localizedString(forIdentifier: code) ?? code
+        case "zh-CN": return L10n.text("简体中文 · 普通话")
+        case "zh-TW": return L10n.text("繁体中文 · 台湾")
+        case "yue-HK", "zh-HK": return L10n.text("繁体中文 · 粤语（香港）")
+        case "en-US": return L10n.text("英语（美国）")
+        case "en-GB": return L10n.text("英语（英国）")
+        default: return L10n.locale.localizedString(forIdentifier: code) ?? code
         }
     }
 

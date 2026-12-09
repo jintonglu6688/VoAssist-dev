@@ -35,7 +35,7 @@ final class SpeechCatalogStore {
                 break
             }
         }
-        if script.isEmpty && warning == nil { warning = "读取扩展声音超时。请确认已安装 Xcode Command Line Tools，然后刷新声音。" }
+        if script.isEmpty && warning == nil { warning = L10n.text("读取扩展声音超时。请确认已安装 Xcode Command Line Tools，然后刷新声音。") }
         let result = SpeechCatalog.select(native: local, script: script, warning: warning)
         cached = result; loaded = Date()
         return result
@@ -50,16 +50,16 @@ final class HybridSpeechBackend: SpeechBackend {
     deinit { ScriptEngine.shared.release(instance) }
 
     func resolve(_ entry: VoiceEntry) throws -> ResolvedSpeechVoice {
-        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError("不能将助手自身或其他语音扩展用作底层声音。") }
+        guard VoiceEntry.isWrappable(entry.id) else { throw SpeechBackendError(L10n.text("不能将助手自身或其他语音扩展用作底层声音。")) }
         if let voice = SpeechCatalogStore.shared.native().first(where: { $0.identifier == entry.id }) {
             guard let created = AVSpeechSynthesisVoice(identifier: entry.id), created.identifier == entry.id else {
-                throw SpeechBackendError("无法创建“\(entry.name)”，请刷新声音后重新选择。")
+                throw SpeechBackendError(L10n.text("无法创建“\(entry.name)”，请刷新声音后重新选择。"))
             }
             return ResolvedSpeechVoice(entry: VoiceEntry(id: voice.identifier, name: voice.name, lang: voice.language), native: created)
         }
         let catalogue = SpeechCatalogStore.shared.catalogue()
         guard catalogue.scriptIDs.contains(entry.id), let voice = catalogue.voices.first(where: { $0.id == entry.id }) else {
-            throw SpeechBackendError(catalogue.warning ?? "“\(entry.name)”已不可用，请刷新声音后重新选择。")
+            throw SpeechBackendError(catalogue.warning ?? L10n.text("“\(entry.name)”已不可用，请刷新声音后重新选择。"))
         }
         return ResolvedSpeechVoice(entry: voice)
     }
@@ -92,7 +92,7 @@ final class HybridSpeechBackend: SpeechBackend {
             }
             if Date().timeIntervalSince(lastEvent) > request.timeout {
                 ScriptEngine.shared.cancel(id)
-                throw SpeechBackendError("所选声音未及时返回音频。请重新朗读或重启语音服务。")
+                throw SpeechBackendError(L10n.text("所选声音未及时返回音频。请重新朗读或重启语音服务。"))
             }
         }
     }

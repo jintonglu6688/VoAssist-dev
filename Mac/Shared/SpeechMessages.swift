@@ -28,7 +28,7 @@ final class SpeechInbox {
         guard !closed else { return false }
         bytes += event.samples.count * 4
         if bytes > 4 * 1024 * 1024 {
-            events = [Event(terminal: "error", error: "语音接收缓冲已满，请缩短文本后重试。")]
+            events = [Event(terminal: "error", error: L10n.text("语音接收缓冲已满，请缩短文本后重试。"))]
             bytes = 0; closed = true; condition.broadcast(); return false
         }
         events.append(event)

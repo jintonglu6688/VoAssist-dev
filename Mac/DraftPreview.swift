@@ -18,29 +18,29 @@ struct DraftPreview: View {
     @State private var failureMessage = ""
 
     var body: some View {
-        TextField("试听文字", text: $text)
+        TextField(L10n.text("试听文字"), text: $text)
         if let rules, !text.isEmpty {
             let pieces = BoostSynthesis.pieces(text, scheme: scheme, rules: RuleBook(rules))
             let result = testSingleRule ? RuleBook(rules).apply(text) : pieces.map { piece in
                 let voice = scheme.entry(for: piece.voice) ?? scheme.main
                 return "【\(voice.name)】\(piece.text)"
             }.joined()
-            LabeledContent("朗读结果", value: result.isEmpty ? "（没有可读的内容）" : result)
+            LabeledContent(L10n.text("朗读结果"), value: result.isEmpty ? L10n.text("（没有可读的内容）") : result)
                 .lineLimit(3).textSelection(.enabled)
         }
         if showsRate {
-            Slider(value: $percent, in: 0...100, step: 5) { Text("试听时的旁白语速") }
+            Slider(value: $percent, in: 0...100, step: 5) { Text(L10n.text("试听时的旁白语速")) }
                 .accessibilityValue(Text("\(Int(percent))%"))
             Text("\(Int(percent))%").monospacedDigit().accessibilityHidden(true)
         }
-        Button(synthesizing ? "正在合成…" : "试听例句", action: play)
+        Button(synthesizing ? L10n.text("正在合成…") : L10n.text("试听例句"), action: play)
             .disabled(synthesizing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .onChange(of: scheme) { _ in stop() }
             .onChange(of: rules) { _ in stop() }
             .onChange(of: percent) { _ in stop() }
             .onChange(of: text) { _ in stop() }
             .onDisappear(perform: stop)
-            .alert("无法试听这段文字", isPresented: $failed) { Button("好") {} } message: { Text(failureMessage) }
+            .alert(L10n.text("无法试听这段文字"), isPresented: $failed) { Button(L10n.text("好")) {} } message: { Text(failureMessage) }
     }
 
     private func play() {
@@ -61,7 +61,7 @@ struct DraftPreview: View {
                 guard !Task.isCancelled else { return }
                 synthesizing = false
                 player = audio.flatMap { try? AVAudioPlayer(data: $0) }
-                failureMessage = main.lastError ?? other.lastError ?? third.lastError ?? "没有收到音频，请检查后台语音服务。"
+                failureMessage = main.lastError ?? other.lastError ?? third.lastError ?? L10n.text("没有收到音频，请检查后台语音服务。")
                 failed = player?.play() != true
             }
         }

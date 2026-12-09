@@ -5,10 +5,10 @@ import SwiftUI
 struct VoAssistMacApp: App {
     init() { SystemVoice.configureBackend { NativeOrRemoteSpeechBackend() } }
     var body: some Scene {
-        Window("旁白助手", id: "settings") {
+        Window(L10n.text("旁白助手"), id: "settings") {
             MacSettings()
                 .padding(24)
-                .frame(width: 460)
+                .frame(width: L10n.locale.languageCode == "en" ? 620 : 460)
         }
         .windowResizability(.contentSize)
     }
@@ -35,16 +35,16 @@ private struct MacSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("语音方案")
-                Menu(selected?.name ?? "请选择") {
-                    Picker("语音方案", selection: $selection) {
+                Text(L10n.text("语音方案"))
+                Menu(selected?.name ?? L10n.text("请选择")) {
+                    Picker(L10n.text("语音方案"), selection: $selection) {
                         ForEach(schemes) { Text($0.name).tag($0.id.uuidString) }
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
-                .accessibilityLabel(Text("语音方案，\(selected?.name ?? "未选择")"))
-                Button("新建方案…") {
+                .accessibilityLabel(Text(L10n.text("语音方案，\(selected?.name ?? L10n.text("未选择"))")))
+                Button(L10n.text("新建方案…")) {
                     preview.stopSpeaking(at: .immediate)
                     editing = SchemeDraft(scheme: VoiceScheme(name: "", main: .tingting, secondary: .samantha), isNew: true)
                 }
@@ -59,20 +59,20 @@ private struct MacSettings: View {
                 if selected.third != nil {
                     BoostSlider(title: selected.speedLabel(.third), value: rateBinding(selected, .third))
                 }
-                HStack {
-                    Button("编辑方案…") {
+                AdaptiveActions {
+                    Button(L10n.text("编辑方案…")) {
                         preview.stopSpeaking(at: .immediate)
                         editing = SchemeDraft(scheme: selected, isNew: false)
                     }
-                    Button("试听当前方案") { play(selected) }
-                    Menu("排列方案") {
-                        Button("上移") { move(selected, by: -1) }.disabled(schemes.first?.id == selected.id)
-                        Button("下移") { move(selected, by: 1) }.disabled(schemes.last?.id == selected.id)
+                    Button(L10n.text("试听当前方案")) { play(selected) }
+                    Menu(L10n.text("排列方案")) {
+                        Button(L10n.text("上移")) { move(selected, by: -1) }.disabled(schemes.first?.id == selected.id)
+                        Button(L10n.text("下移")) { move(selected, by: 1) }.disabled(schemes.last?.id == selected.id)
                     }.fixedSize()
                 }
             }
             if VoiceScheme.defaults.contains(where: { preset in !schemes.contains { $0.id == preset.id } }) {
-                Button("恢复默认方案") {
+                Button(L10n.text("恢复默认方案")) {
                     do {
                         schemes = try VoiceScheme.restoreDefaults()
                         selection = VoiceScheme.defaultTingting.id.uuidString
@@ -80,13 +80,13 @@ private struct MacSettings: View {
                     } catch { self.error = error.localizedDescription }
                 }
             }
-            Button("朗读修正规则…") {
+            Button(L10n.text("朗读修正规则…")) {
                 preview.stopSpeaking(at: .immediate)
                 showingRules = true
             }
-            Button("分享与导入…") { showingShare = true }
-            Button("使用说明与诊断…") { showingHelp = true }
-            Text("在“旁白实用工具”的“语音”中选择用于朗读的方案。")
+            Button(L10n.text("分享与导入…")) { showingShare = true }
+            Button(L10n.text("服务与帮助…")) { showingHelp = true }
+            Text(L10n.text("在“旁白实用工具”的“语音”中选择用于朗读的方案。"))
                 .font(.callout)
         }
         .onAppear {
@@ -131,8 +131,8 @@ private struct MacSettings: View {
         .sheet(isPresented: $showingRules) {
             ReadingRulesView(scheme: selected ?? .defaultTingting)
         }
-        .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好") { error = nil }
+        .alert(L10n.text("旁白助手"), isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button(L10n.text("好")) { error = nil }
         } message: { Text(error ?? "") }
     }
 
@@ -179,14 +179,14 @@ private struct MacSettings: View {
             if VoiceScheme.saveBoost(value, for: scheme.id, voice: voice) {
                 reload()
             } else {
-                error = "语速保存失败，请检查共享方案是否可写。"
+                error = L10n.text("语速保存失败，请检查共享方案是否可写。")
             }
         })
     }
 
     private func reload() {
         guard SharedStore.container != nil, let list = VoiceScheme.loadIfOpen() else {
-            error = "无法读取共享方案，请确认应用有权限访问 App Group。"
+            error = L10n.text("无法读取共享方案，请确认应用有权限访问 App Group。")
             return
         }
         schemes = list
@@ -198,7 +198,7 @@ private struct MacSettings: View {
         guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: {
             $0.identifier == id || $0.identifier.hasSuffix("." + id)
         }) else {
-            error = "系统正在更新声音列表，请稍后再试听。"
+            error = L10n.text("系统正在更新声音列表，请稍后再试听。")
             return
         }
         preview.stopSpeaking(at: .immediate)
@@ -217,8 +217,8 @@ struct BoostSlider: View {
         HStack {
             Slider(value: $value, in: range, step: 0.1) { Text(title) }
                 .accessibilityLabel(Text(title))
-                .accessibilityValue(Text("\(value.formatted()) 倍"))
-            Text("\(value.formatted()) 倍").monospacedDigit().accessibilityHidden(true)
+                .accessibilityValue(Text(L10n.text("\(value.formatted()) 倍")))
+            Text(L10n.text("\(value.formatted()) 倍")).monospacedDigit().accessibilityHidden(true)
         }
     }
 }
@@ -226,9 +226,9 @@ struct BoostSlider: View {
 extension VoiceScheme {
     func speedLabel(_ role: RunVoice) -> String {
         switch role {
-        case .main: return "主声音语速"
-        case .other: return "副声音语速"
-        case .third: return "第三声音语速"
+        case .main: return L10n.text("主语音语速")
+        case .other: return L10n.text("副语音 1语速")
+        case .third: return L10n.text("副语音 2语速")
         }
     }
 }
@@ -241,4 +241,15 @@ func measuredGain(_ scheme: VoiceScheme, role: RunVoice = .other) async -> Doubl
               let b = Loudness.measure(voice: voice, entry: other) else { return nil }
         return Loudness.balanceDB(main: a, secondary: b)
     }.value
+}
+
+/// 按钮放不下时改为纵向排列，保留原来的键盘及旁白读取顺序。
+struct AdaptiveActions<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 8) { content().fixedSize() }
+            VStack(alignment: .leading, spacing: 8) { content() }
+        }
+    }
 }

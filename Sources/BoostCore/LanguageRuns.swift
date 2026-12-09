@@ -329,5 +329,15 @@ public enum VoiceSamples {
         default: return ""
         }
     }
+    /// 校准使用完整句子；保持原中英样本，为日语和韩语声音提供对应语言。
+    public static func calibrationText(for language: String) -> String {
+        switch LanguageRuns.languageGroup(language) {
+        case "zh": return "今天天气很好，我们一起去公园散步，然后回家吃饭。"
+        case "ja": return "今日は天気がいいので、友達と公園を散歩してから、家に帰って夕食を食べます。"
+        case "ko": return "오늘은 날씨가 좋아서 친구와 공원을 산책한 다음 집에 돌아와 저녁을 먹습니다."
+        default: return "The quick brown fox jumps over the lazy dog, then runs back home for dinner."
+        }
+    }
+
     public static let mixed = "请打开 Finder 窗口，输入编号 1234，然后按 Return 确认。Hello, this is a voice test. 今日は晴れです。番号は5678です。"
 }

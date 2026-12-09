@@ -278,7 +278,7 @@ public final class SystemVoice {
 
     private func runBackend(_ request: SpeechBackendRequest, isCancelled: () -> Bool,
                             onPCM: ([Float], Int) -> Void) -> Outcome {
-        guard let backend else { lastError = "语音后端未配置"; return .timedOut }
+        guard let backend else { lastError = L10n.text("语音后端未配置"); return .timedOut }
         lastError = nil
         lock.lock(); inFlight += 1; lock.unlock()
         defer { ended() }
@@ -763,8 +763,7 @@ public enum Loudness {
     /// A voice's level, from a sentence in its own language. Not on the main thread.
     public static func measure(voice: SystemVoice, entry: VoiceEntry) -> Double? {
         guard let v = voice.resolve(entry) else { return nil }
-        let text = LanguageRuns.isChinese(v.language) ? "今天天气很好，我们一起去公园散步，然后回家吃饭。"
-                                              : "The quick brown fox jumps over the lazy dog, then runs back home for dinner."
+        let text = VoiceSamples.calibrationText(for: v.language)
         var pcm: [Float] = []
         let r = voice.speak(text, voice: v, rate: 0.5, pitch: 1, isCancelled: { false }) { pcm += $0 }
         return r == .done ? level(pcm, sampleRate: SystemVoice.sampleRate) : nil
@@ -781,8 +780,7 @@ extension RateMap {
     /// at that rate (leading/trailing silence trimmed). Takes about a second. Not on the main thread.
     public static func calibrate(voice: SystemVoice, entry: VoiceEntry) -> RateMap? {
         guard let v = voice.resolve(entry) else { return nil }
-        let text = LanguageRuns.isChinese(v.language) ? "今天天气很好，我们一起去公园散步，然后回家吃饭。"
-                                              : "The quick brown fox jumps over the lazy dog, then runs back home for dinner."
+        let text = VoiceSamples.calibrationText(for: v.language)
         func length(_ rate: Double) -> Int? {
             let t = Trimmer(sampleRate: SystemVoice.sampleRate)
             var n = 0

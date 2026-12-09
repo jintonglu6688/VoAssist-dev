@@ -62,8 +62,8 @@ public struct ReadingRule: Codable, Identifiable, Equatable, Hashable {
 
         public var message: String {
             switch self {
-            case .emptyFind: return "“查找”不能为空"
-            case .badPattern: return "正则表达式写得不对"
+            case .emptyFind: return L10n.text("“查找”不能为空")
+            case .badPattern: return L10n.text("正则表达式写得不对")
             }
         }
     }
@@ -115,7 +115,7 @@ public struct RuleBook {
     enum EditError: String, LocalizedError {
         case changed = "无法读取原有规则，或规则已变更。请关闭窗口后重新打开。"
         case writeFailed = "规则保存失败，请检查共享规则是否可写。"
-        var errorDescription: String? { rawValue }
+        var errorDescription: String? { L10n.lookup(rawValue) }
     }
 
     static func save(_ rules: [ReadingRule], replacing original: [ReadingRule]) throws {

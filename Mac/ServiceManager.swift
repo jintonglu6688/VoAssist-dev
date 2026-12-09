@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor final class SpeechServiceManager: ObservableObject {
     static let shared = SpeechServiceManager()
-    @Published private(set) var status = "尚未检查"
+    @Published private(set) var status = L10n.text("尚未检查")
     @Published private(set) var message: String?
     @Published private(set) var busy = false
     @Published private(set) var canEnable = false
@@ -29,13 +29,13 @@ import SwiftUI
         let registration = agent.status
         canUninstall = registration == .enabled || registration == .requiresApproval
         canRestart = registration == .enabled && missingServiceFiles.isEmpty
-        guard missingServiceFiles.isEmpty else { status = "服务文件缺失，请重新安装完整 App"; return }
+        guard missingServiceFiles.isEmpty else { status = L10n.text("服务文件缺失，请重新安装完整 App"); return }
         switch registration {
-        case .enabled: status = "已启用"
-        case .requiresApproval: status = "等待系统允许后台运行"
-        case .notRegistered: status = "未启用"; canEnable = true
-        case .notFound: status = "系统尚未找到服务注册记录，请启用服务"; canEnable = true
-        @unknown default: status = "未知状态"
+        case .enabled: status = L10n.text("已启用")
+        case .requiresApproval: status = L10n.text("等待系统允许后台运行")
+        case .notRegistered: status = L10n.text("未启用"); canEnable = true
+        case .notFound: status = L10n.text("系统尚未找到服务注册记录，请启用服务"); canEnable = true
+        @unknown default: status = L10n.text("未知状态")
         }
     }
     func ensureRegistered() {
@@ -51,17 +51,17 @@ import SwiftUI
         guard !busy else { return }
         let missing = missingServiceFiles
         guard missing.isEmpty else {
-            message = "缺少服务文件：" + missing.joined(separator: "、")
+            message = L10n.text("缺少服务文件：") + missing.joined(separator: "、")
             refresh(); return
         }
         busy = true; defer { busy = false; refresh() }
         do {
             if agent.status != .enabled && agent.status != .requiresApproval { try agent.register() }
             UserDefaults.standard.set(false, forKey: disabledKey)
-            message = agent.status == .requiresApproval ? "请在系统设置的“登录项与扩展”中允许旁白助手后台运行。" : nil
+            message = agent.status == .requiresApproval ? L10n.text("请在系统设置的“登录项与扩展”中允许旁白助手后台运行。") : nil
         } catch {
             let failure = error as NSError
-            message = "无法启用后台语音服务：\(failure.localizedDescription)（\(failure.domain)，\(failure.code)）"
+            message = L10n.text("无法启用后台语音服务：\(failure.localizedDescription)（\(failure.domain)，\(failure.code)）")
         }
     }
     func openSettings() { SMAppService.openSystemSettingsLoginItems() }
@@ -82,9 +82,9 @@ import SwiftUI
             }
         }
         let proxy = connection.remoteObjectProxyWithErrorHandler { finish($0.localizedDescription) } as? SpeechRendering
-        proxy?.restart { finish("语音引擎已重启，下一次朗读会重新加载声音。") }
+        proxy?.restart { finish(L10n.text("语音引擎已重启，下一次朗读会重新加载声音。")) }
         DispatchQueue.main.asyncAfter(deadline: .now()+5) {
-            if self.restartID == operation { finish("服务未响应，请停用后重新启用。") }
+            if self.restartID == operation { finish(L10n.text("服务未响应，请停用后重新启用。")) }
         }
     }
     func uninstall() async {
@@ -96,8 +96,8 @@ import SwiftUI
             // launchd 注销会结束服务，脚本的 stdin 随之关闭；脚本收到 EOF 后自行退出。
             try await agent.unregister()
             UserDefaults.standard.set(true, forKey: disabledKey)
-            message = "后台服务已卸载。方案和规则已保留；现在可退出助手并将 App 移到废纸篓。"
-        } catch { message = "卸载后台服务失败：\(error.localizedDescription)" }
+            message = L10n.text("后台服务已停用并卸载，方案和规则已保留。退出助手后可更新或删除 App；更新后请重新启用服务。")
+        } catch { message = L10n.text("卸载后台服务失败：\(error.localizedDescription)") }
     }
 }
 
@@ -105,25 +105,27 @@ struct SpeechServiceSettings: View {
     @ObservedObject private var manager = SpeechServiceManager.shared
     @State private var confirmUninstall = false
     var body: some View {
+        ScrollView {
         Form {
-            LabeledContent("后台语音服务", value: manager.status)
-            Text("关闭助手窗口后，旁白仍可使用语音服务。新增系统声音需要本机 Swift 工具链。")
+            LabeledContent(L10n.text("后台语音服务"), value: manager.status)
+            Text(L10n.text("关闭窗口或退出助手不会停用服务。更新或删除 App 前，请先将旁白切换到系统语音，再停用并卸载后台服务。"))
                 .font(.callout)
-            HStack {
-                Button("启用服务") { manager.enable() }
+            AdaptiveActions {
+                Button(L10n.text("启用服务")) { manager.enable() }
                     .disabled(!manager.canEnable)
-                Button("重启语音引擎") { manager.restart() }
+                Button(L10n.text("重启语音引擎")) { manager.restart() }
                     .disabled(!manager.canRestart)
-                Button("系统后台设置") { manager.openSettings() }
+                Button(L10n.text("系统后台设置")) { manager.openSettings() }
             }.disabled(manager.busy)
-            Button("停用并卸载后台服务…", role: .destructive) { confirmUninstall = true }
+            Button(L10n.text("停用并卸载后台服务…"), role: .destructive) { confirmUninstall = true }
                 .disabled(manager.busy || !manager.canUninstall)
-                .confirmationDialog("卸载后台语音服务？", isPresented: $confirmUninstall) {
-                    Button("卸载服务", role: .destructive) { Task { await manager.uninstall() } }
-                } message: { Text("请先在旁白实用工具中切换到其他声音。卸载将停止朗读，保留方案和规则。") }
-            if let message = manager.message { Text(message).textSelection(.enabled) }
+                .confirmationDialog(L10n.text("卸载后台语音服务？"), isPresented: $confirmUninstall) {
+                    Button(L10n.text("卸载服务"), role: .destructive) { Task { await manager.uninstall() } }
+                } message: { Text(L10n.text("请先在旁白实用工具中切换到其他声音。卸载将停止朗读，保留方案和规则。")) }
+            if let message = manager.message { Text(message).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
         }
         .padding()
+        }
         .onAppear { manager.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in manager.refresh() }
     }
