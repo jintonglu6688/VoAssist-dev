@@ -19,7 +19,7 @@ final class SynthWorker {
     private let cond = NSCondition()
     private var pending: Job?
     /// The scheme in use: its voices are loaded while idle, in every synthesizer that may read them.
-    private var warmScheme: (main: VoiceEntry, secondary: VoiceEntry?)?
+    private var warmScheme: (main: VoiceEntry, secondary: VoiceEntry?, third: VoiceEntry?)?
     private var gaveUp = Set<String>() // warm-ups that failed for another reason than a request (worker thread only)
     private var stopping = false
     /// The synthesizers for the main voice and for the secondary one (`BoostSynthesis.runPieces`, `runPerVoice`), the
@@ -29,6 +29,12 @@ final class SynthWorker {
     /// Fast swiping cuts nearly every item short, so a request goes to an idle one. A synthesizer made on the spot is no
     /// help: loading it took as long (231-288 ms). Each loaded one costs ~4 MB.
     private var mains = [SystemVoice(), SystemVoice(), SystemVoice()]
+    #if os(macOS)
+    private var thirds = [SystemVoice(), SystemVoice()]
+    #else
+    private var thirds: [SystemVoice] = []
+    #endif
+    private var thirdVoice: SystemVoice { thirds.first ?? otherVoice }
     private var others = [SystemVoice(), SystemVoice()]
     private var voice: SystemVoice { mains[0] }
     private var otherVoice: SystemVoice { others[0] }
@@ -38,7 +44,7 @@ final class SynthWorker {
 
     init(plainText: Bool) {
         self.plainText = plainText
-        all = mains + others
+        all = mains + others + thirds
     }
 
     func start() {
@@ -60,7 +66,7 @@ final class SynthWorker {
     /// Puts an idle synthesizer first, one with `voice` loaded if there is one; with none idle, the one cut short first
     /// (the first to be done).
     private func idleFirst(_ pool: inout [SystemVoice], for voice: VoiceEntry?) {
-        guard pool[0].isBusy else { return }
+        guard !pool.isEmpty, pool[0].isBusy else { return }
         let idle = pool.indices.filter { !pool[$0].isBusy }
         func loaded(_ i: Int) -> Bool {
             voice.flatMap { pool[i].resolve($0) }.map { pool[i].loadedVoices.contains($0.identifier) } ?? false
@@ -71,8 +77,8 @@ final class SynthWorker {
     }
 
     /// Loads a scheme's voices in the background (a voice's first utterance is ~250 ms slower).
-    func warm(_ main: VoiceEntry, secondary: VoiceEntry?) {
-        cond.lock(); warmScheme = (main, secondary); cond.signal(); cond.unlock()
+    func warm(_ main: VoiceEntry, secondary: VoiceEntry?, third: VoiceEntry? = nil) {
+        cond.lock(); warmScheme = (main, secondary, third); cond.signal(); cond.unlock()
     }
 
     /// A request is waiting: a warm-up gives way to it.
@@ -93,14 +99,14 @@ final class SynthWorker {
             if let job = job {
                 run(job)
                 // VoiceOver may use any of our schemes: the one in use is loaded everywhere while idle
-                cond.lock(); warmScheme = (job.scheme.main, job.scheme.secondary); cond.unlock()
+                cond.lock(); warmScheme = (job.scheme.main, job.scheme.secondary, job.scheme.third); cond.unlock()
             } else if let w = scheme {
                 // one voice in one synthesizer at a time, so a request never waits for more than one warm-up
-                if let next = nextWarmUp(main: w.main, secondary: w.secondary) {
+                if let next = nextWarmUp(main: w.main, secondary: w.secondary, third: w.third) {
                     if !next.run() && !requestWaiting { gaveUp.insert(next.key) }
                 } else {
                     cond.lock()
-                    if let c = warmScheme, c.main == w.main, c.secondary == w.secondary { warmScheme = nil }
+                    if let c = warmScheme, c.main == w.main, c.secondary == w.secondary, c.third == w.third { warmScheme = nil }
                     cond.unlock()
                 }
             }
@@ -113,11 +119,12 @@ final class SynthWorker {
     }
 
     /// The next voice to load: the main voice, then the secondary one, in the synthesizers in use, then in the others.
-    private func nextWarmUp(main: VoiceEntry, secondary: VoiceEntry?) -> WarmUp? {
+    private func nextWarmUp(main: VoiceEntry, secondary: VoiceEntry?, third: VoiceEntry?) -> WarmUp? {
         var list: [(SystemVoice, VoiceEntry, VoiceEntry?)] = []
         for i in 0..<max(mains.count, others.count) {
             if i < mains.count { list.append((mains[i], main, nil)) }
             if let o = secondary, i < others.count { list.append((others[i], o, nil)) }
+            if let t = third, i < thirds.count { list.append((thirds[i], t, nil)) }
         }
         for (s, entry, within) in list where !s.isBusy {
             guard let id = s.resolve(entry)?.identifier, !s.loadedVoices.contains(id) else { continue }
@@ -139,6 +146,7 @@ final class SynthWorker {
         guard ring.generation == gen else { return } // superseded before it started
         idleFirst(&mains, for: job.scheme.main)
         idleFirst(&others, for: job.scheme.secondary)
+        idleFirst(&thirds, for: job.scheme.third)
         let t0 = Date()
         #if LATENCY_PROBE
         LatencyTrace.mark("worker")
@@ -168,10 +176,10 @@ final class SynthWorker {
         let pace: ((TimeInterval) -> Void)? = settings.allAtOnce ? nil : { if ring.waitUntilLow(gen: gen, $0) { waits += 1 } }
         let status = plainText
             ? BoostSynthesis.runPerVoice(ssml: job.ssml, scheme: job.scheme, settings: settings, rules: RuleBook.shared(),
-                                         main: voice, other: otherVoice, cache: SoundCache.shared, pace: pace,
+                                         main: voice, other: otherVoice, third: thirdVoice, cache: SoundCache.shared, pace: pace,
                                          isCancelled: { ring.generation != gen }, emit: out)
             : BoostSynthesis.runPieces(ssml: job.ssml, scheme: job.scheme, settings: settings, rules: RuleBook.shared(),
-                                       main: voice, other: otherVoice, cache: SoundCache.shared, pace: pace,
+                                       main: voice, other: otherVoice, third: thirdVoice, cache: SoundCache.shared, pace: pace,
                                        isCancelled: { ring.generation != gen }, emit: out)
         if status != .ok && status != .cancelled {
             log.error("request failed: \(String(describing: status), privacy: .public) voice \(job.scheme.main.id, privacy: .public)")

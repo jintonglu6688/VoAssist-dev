@@ -107,16 +107,17 @@ final class RulesTests: XCTestCase {
     }
 
     func testPiecesFollowTheScheme() {
+        // 使用明确的英文问候语，避免把品牌名识别结果当作规则处理的契约。
         var scheme = VoiceScheme(name: "婷婷", main: .tingting, secondary: .samantha)
-        let rules = RuleBook([ReadingRule(find: "微信", replace: "WeChat")])
+        let rules = RuleBook([ReadingRule(find: "微信", replace: "Hello")])
         XCTAssertEqual(BoostSynthesis.pieces("打开微信", scheme: scheme, rules: rules),
-                       [LanguageRun("打开", .main), LanguageRun("WeChat", .other)])
+                       [LanguageRun("打开", .main), LanguageRun("Hello", .other)])
         scheme.useRules = false
         scheme.secondary = nil
         XCTAssertEqual(BoostSynthesis.pieces("打开微信", scheme: scheme, rules: rules), [LanguageRun("打开微信", .main)])
-        XCTAssertEqual(BoostSynthesis.pieces("。，", scheme: scheme, rules: rules), [])
+        XCTAssertEqual(BoostSynthesis.pieces("。，", scheme: scheme, rules: rules), [LanguageRun("。，", .main)])
         var english = VoiceScheme(name: "S", main: .samantha, secondary: .tingting)
-        XCTAssertEqual(BoostSynthesis.pieces("Open 微信", scheme: english, rules: rules), [LanguageRun("Open WeChat", .main)])
+        XCTAssertEqual(BoostSynthesis.pieces("Open 微信", scheme: english, rules: rules), [LanguageRun("Open Hello", .main)])
         english.useRules = false
         XCTAssertEqual(BoostSynthesis.pieces("Open 微信", scheme: english, rules: rules),
                        [LanguageRun("Open ", .main), LanguageRun("微信", .other)], "rules only where the scheme uses them")
@@ -230,14 +231,22 @@ final class ApplePlanTests: XCTestCase {
     private let map = RateMap.measured
     private let tt = VoiceScheme(name: "婷婷", main: .tingting, secondary: .samantha)
 
+    // 这些用例验证 SSML、停顿和合成片段结构，不依赖系统模型对品牌名或单字母的预测。
+    private func deterministicPlan(_ text: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap,
+                                   cutAt: PieceCut = .none) -> ApplePlan {
+        ApplePlanner.plan(text, scheme: scheme, rules: rules, map: map, cutAt: cutAt) {
+            $0.kind == .latin ? "en" : "zh"
+        }
+    }
+
     func testPausesAndStructureAreLeftToTheVoiceRateIsConverted() {
         let vo = #"<?xml version="1.0"?><speak xml:lang="zh-CN"><prosody rate="129.99994%" pitch="+2st">设置<break time="500ms"/>按钮</prosody></speak>"#
-        let p = ApplePlanner.plan(vo, scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(vo, scheme: tt, rules: RuleBook([]), map: map)
         // VoiceOver's rate is the speed itself (55 % sends 130 %): passed on as it is
         XCTAssertEqual(p.ssml, #"<speak><prosody rate="130%" pitch="+2st">设置<break time="500ms"/>按钮</prosody></speak>"#)
         XCTAssertEqual(p.speed, 1.3, accuracy: 0.001)
         // capped at what the system voice can do (VoiceOver 100 % sends 400 %)
-        XCTAssertEqual(ApplePlanner.plan(#"<speak><prosody rate="500%">快</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map).speed, 4.044, accuracy: 0.001)
+        XCTAssertEqual(deterministicPlan(#"<speak><prosody rate="500%">快</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map).speed, 4.044, accuracy: 0.001)
         XCTAssertEqual(p.segments, [.main])
         XCTAssertFalse(p.keepLeading)
         XCTAssertFalse(p.keepTrailing)
@@ -245,7 +254,7 @@ final class ApplePlanTests: XCTestCase {
     }
 
     func testOtherLanguageGoesToTheSecondaryVoiceInPlace() {
-        let p = ApplePlanner.plan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
         let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         XCTAssertEqual(p.ssml, "<speak>打开 \(sam)Safari </voice>浏览器，\(sam)Hello.</voice></speak>")
         XCTAssertEqual(p.segments, [.main, .other, .main, .other])
@@ -254,20 +263,20 @@ final class ApplePlanTests: XCTestCase {
         // a pause, when one is set, gets shorter as the voice speaks faster (VoiceOver 100 % = about 4x)
         ApplePlanner.switchPauseMs = 15
         defer { ApplePlanner.switchPauseMs = 0 }
-        let fast = ApplePlanner.plan(#"<speak><prosody rate="400%">打开 Safari 浏览器</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
+        let fast = deterministicPlan(#"<speak><prosody rate="400%">打开 Safari 浏览器</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(fast.switchCapMs, [4, 4])
     }
 
     /// VoiceOver's pause where the voices switch stays: "App Store", a break, then the hint; "Safari" / "按钮".
     func testVoiceOverPauseAtASwitchIsKept() {
-        let hint = ApplePlanner.plan(#"<speak><s>App Store</s><s><break time="800ms"/></s><s>轻点两下以打开</s></speak>"#,
+        let hint = deterministicPlan(#"<speak><s>App Store</s><s><break time="800ms"/></s><s>轻点两下以打开</s></speak>"#,
                                      scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(hint.segments, [.other, .main])
         XCTAssertEqual(hint.switchCapMs, [nil])
-        let trait = ApplePlanner.plan("<speak><s>Safari</s><s>按钮</s></speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let trait = deterministicPlan("<speak><s>Safari</s><s>按钮</s></speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(trait.switchCapMs, [nil])
         // inside a sentence the voices still join closely
-        let joined = ApplePlanner.plan("<speak><s>打开 Safari 浏览器</s></speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let joined = deterministicPlan("<speak><s>打开 Safari 浏览器</s></speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(joined.switchCapMs, [0, 0])
     }
 
@@ -287,10 +296,10 @@ final class ApplePlanTests: XCTestCase {
 
     func testPiecesCutAfterPunctuationPauseAsTheMarkAsks() {
         let ssml = #"<speak><prosody rate="200%">打开设置页面，再找到 Safari 浏览器窗口。然后轻点两下</prosody></speak>"#
-        let whole = ApplePlanner.plan(ssml, scheme: tt, rules: RuleBook([]), map: map)
+        let whole = deterministicPlan(ssml, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(whole.pieces.map(\.text), ["打开设置页面，再找到 ", "Safari ", "浏览器窗口。然后轻点两下"])
         XCTAssertEqual(whole.pieceCapMs, whole.switchCapMs)
-        let cut = ApplePlanner.plan(ssml, scheme: tt, rules: RuleBook([]), map: map, cutAt: .clause)
+        let cut = deterministicPlan(ssml, scheme: tt, rules: RuleBook([]), map: map, cutAt: .clause)
         XCTAssertEqual(cut.ssml, whole.ssml)
         XCTAssertEqual(cut.segments, whole.segments)
         XCTAssertEqual(cut.pieces.map(\.text), ["打开设置页面，", "再找到 ", "Safari ", "浏览器窗口。", "然后轻点两下"])
@@ -304,18 +313,18 @@ final class ApplePlanTests: XCTestCase {
     func testLoneCapitalIsReadAsTheLetter() {
         let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         // left alone by the split: lower-cased, so not "capital C"
-        XCTAssertEqual(ApplePlanner.plan("<speak>学 C 语言</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
+        XCTAssertEqual(deterministicPlan("<speak>学 C 语言</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>学 \(sam)c </voice>语言</speak>")
         // in a stretch of words, or the whole request (VoiceOver moving by character): as it is
-        XCTAssertEqual(ApplePlanner.plan("<speak>Plan B 不错</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
+        XCTAssertEqual(deterministicPlan("<speak>Plan B 不错</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>\(sam)Plan B </voice>不错</speak>")
-        XCTAssertEqual(ApplePlanner.plan("<speak>C</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
+        XCTAssertEqual(deterministicPlan("<speak>C</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>\(sam)C</voice></speak>")
     }
 
     func testSymbolReadOutGetsNoFullStopPause() {
         // "Node.js": the dot is read by the main voice and is no full stop, so no pause after it
-        let p = ApplePlanner.plan("<speak>Node.js 和 Hello. 你好</speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan("<speak>Node.js 和 Hello. 你好</speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.segments, [.other, .main, .other, .main, .other, .main])
         XCTAssertEqual(p.switchCapMs, [0, 0, 0, 0, 240])
     }
@@ -328,13 +337,13 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertEqual(ApplePlanner.switchPause(after: "Hello, ", speed: 2), 150)
         XCTAssertEqual(ApplePlanner.switchPause(after: "打开", speed: 1), 0)
         XCTAssertEqual(ApplePlanner.switchPause(after: ".", speed: 1), 0, "a dot read out is no full stop")
-        let fast = ApplePlanner.plan(#"<speak><prosody rate="400%">设置，Safari</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
+        let fast = deterministicPlan(#"<speak><prosody rate="400%">设置，Safari</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(fast.switchCapMs, [75])
     }
 
     /// The request cut where the voices switch, each piece a whole SSML for one voice.
     func testPiecesPerVoice() {
-        let p = ApplePlanner.plan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.pieces.map(\.voice), [.main, .other, .main, .other])
         XCTAssertEqual(p.pieces.map(\.ssml), ["<speak>打开 </speak>", "<speak>Safari </speak>", "<speak>浏览器，</speak>", "<speak>Hello.</speak>"])
         XCTAssertEqual(p.pieces.map(\.text), ["打开 ", "Safari ", "浏览器，", "Hello."])
@@ -346,7 +355,7 @@ final class ApplePlanTests: XCTestCase {
     /// voice before; its language tags go.
     func testPiecesKeepTheElements() {
         let ssml = #"<speak><prosody rate="200%" volume="-6dB"><s><lang xml:lang="en-US">App Store</lang></s><s><break time="800ms"/></s><s>轻点两下以打开</s></prosody></speak>"#
-        let p = ApplePlanner.plan(ssml, scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(ssml, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.pieces.map(\.ssml), [
             #"<speak><prosody rate="200%" volume="-6dB"><s>App Store</s><s><break time="800ms"/></s><s></s></prosody></speak>"#,
             #"<speak><prosody rate="200%" volume="-6dB"><s>轻点两下以打开</s></prosody></speak>"#,
@@ -358,14 +367,14 @@ final class ApplePlanTests: XCTestCase {
     func testPiecesSecondaryRateAndSinglePiece() {
         var s = tt
         s.secondaryRate = 0.5
-        let p = ApplePlanner.plan(#"<speak><prosody rate="100%">读 Hello</prosody></speak>"#, scheme: s, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(#"<speak><prosody rate="100%">读 Hello</prosody></speak>"#, scheme: s, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.pieces.last?.ssml, #"<speak><prosody rate="100%"><prosody rate="50%">Hello</prosody></prosody></speak>"#)
         XCTAssertEqual(p.pieces.last?.speed, 0.5)
         // one voice: one piece, the request as rewritten
-        let one = ApplePlanner.plan(#"<speak><prosody rate="150%">设置<break time="250ms"/>按钮</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
+        let one = deterministicPlan(#"<speak><prosody rate="150%">设置<break time="250ms"/>按钮</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(one.pieces.map(\.ssml), [one.ssml])
         // breaks only: one piece for the main voice
-        let gap = ApplePlanner.plan(#"<speak><break time="500ms"/></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
+        let gap = deterministicPlan(#"<speak><break time="500ms"/></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(gap.pieces.map(\.voice), [.main])
         XCTAssertEqual(gap.pieces.first?.ssml, gap.ssml)
     }
@@ -373,7 +382,7 @@ final class ApplePlanTests: XCTestCase {
     /// As VoiceOver on iOS 27 sends an item (captured on an iPhone Air): one request, its parts in <s>, each in <lang>.
     func testPiecesOfARealRequest() {
         let ssml = #"<speak><prosody rate="99.99998%" volume="-1.9382001dB"><s><lang xml:lang="cmn-CN">打开Safari浏览器</lang></s><s><lang xml:lang="cmn-CN">按钮</lang></s></prosody></speak>"#
-        let p = ApplePlanner.plan(ssml, scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(ssml, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.pieces.map(\.ssml), [
             #"<speak><prosody rate="100%" volume="-1.9382001dB"><s>打开</s></prosody></speak>"#,
             #"<speak><prosody rate="100%" volume="-1.9382001dB"><s>Safari</s></prosody></speak>"#,
@@ -391,7 +400,7 @@ final class ApplePlanTests: XCTestCase {
             "打开 App Store 有更新",
         ]
         for r in requests {
-            let p = ApplePlanner.plan(r, scheme: tt, rules: RuleBook([]), map: map)
+            let p = deterministicPlan(r, scheme: tt, rules: RuleBook([]), map: map)
             XCTAssertFalse(p.pieces.isEmpty, r)
             for piece in p.pieces {
                 XCTAssertTrue(XMLParser(data: Data(piece.ssml.utf8)).parse(), "\(piece.ssml) from \(r)")
@@ -405,39 +414,39 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertEqual(LanguageRuns.westernPunctuation("Hello，World、OK"), "Hello, World, OK")
         XCTAssertEqual(LanguageRuns.westernPunctuation("Hello"), "Hello")
         let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
-        XCTAssertEqual(ApplePlanner.plan("<speak>Hello，World 你好，世界</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
+        XCTAssertEqual(deterministicPlan("<speak>Hello，World 你好，世界</speak>", scheme: tt, rules: RuleBook([]), map: map).ssml,
                        "<speak>\(sam)Hello, World </voice>你好，世界</speak>")
     }
 
     func testSecondaryRelativeRateIsAbsoluteInside() {
         var s = tt
         s.secondaryRate = 0.5
-        let p = ApplePlanner.plan(#"<speak><prosody rate="100%">读 Hello</prosody></speak>"#, scheme: s, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(#"<speak><prosody rate="100%">读 Hello</prosody></speak>"#, scheme: s, rules: RuleBook([]), map: map)
         XCTAssertTrue(p.ssml.contains(#"<prosody rate="50%">Hello</prosody>"#), p.ssml) // 0.5 x the main voice's 1x
     }
 
     func testRulesTextOnlyAndEscaping() {
         let rules = RuleBook([ReadingRule(find: "50%", replace: "百分之50"), ReadingRule(find: "<", replace: "小于")])
-        let p = ApplePlanner.plan(#"<speak>进度 50% &lt; 60%<break strength="weak"/></speak>"#, scheme: tt, rules: rules, map: map)
+        let p = deterministicPlan(#"<speak>进度 50% &lt; 60%<break strength="weak"/></speak>"#, scheme: tt, rules: rules, map: map)
         XCTAssertEqual(p.ssml, #"<speak>进度 百分之50 小于 60%<break strength="weak"/></speak>"#)
         XCTAssertTrue(p.keepTrailing, "VoiceOver's own pause at the end stays")
     }
 
     func testLanguageAndVoiceTagsAreDroppedWhitespaceTextToo() {
-        let p = ApplePlanner.plan("<speak>\n  <s xml:lang=\"en-US\"><lang xml:lang=\"en-US\">中文</lang></s>\n</speak>", scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan("<speak>\n  <s xml:lang=\"en-US\"><lang xml:lang=\"en-US\">中文</lang></s>\n</speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.ssml, "<speak><s>中文</s></speak>")
     }
 
     func testSpaceBetweenInlineElementsAndNumericEntities() {
         let one = VoiceScheme(name: "婷婷", main: .tingting, secondary: nil)
-        let p = ApplePlanner.plan(#"<speak><prosody pitch="+5%">你好</prosody> <prosody pitch="-5%">世界&#8217;s</prosody> </speak>"#,
+        let p = deterministicPlan(#"<speak><prosody pitch="+5%">你好</prosody> <prosody pitch="-5%">世界&#8217;s</prosody> </speak>"#,
                                   scheme: one, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.ssml, #"<speak><prosody pitch="+5%">你好</prosody><prosody pitch="-5%"> 世界’s</prosody></speak>"#,
                        "the words stay apart; no space after the last text")
     }
 
     func testNonFiniteNumbersDoNotCrash() {
-        let p = ApplePlanner.plan(#"<speak><prosody rate="nan%">你好<break time="infms"/></prosody></speak>"#,
+        let p = deterministicPlan(#"<speak><prosody rate="nan%">你好<break time="infms"/></prosody></speak>"#,
                                   scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertTrue(p.ssml.contains(#"rate="100%""#))
         XCTAssertEqual(SSML.breakMs(#"time="1e30ms""#), 2000)
@@ -445,14 +454,14 @@ final class ApplePlanTests: XCTestCase {
     }
 
     func testBreakOnlySpacer() {
-        let p = ApplePlanner.plan(#"<speak><break time="300ms"/></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
+        let p = deterministicPlan(#"<speak><break time="300ms"/></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertFalse(p.hasText)
         XCTAssertTrue(p.keepLeading && p.keepTrailing)
         XCTAssertEqual(p.segments, [])
     }
 
     func testPlainTextAndPreview() {
-        XCTAssertEqual(ApplePlanner.plan("你好", scheme: tt, rules: RuleBook([]), map: map).ssml, "<speak>你好</speak>")
+        XCTAssertEqual(deterministicPlan("你好", scheme: tt, rules: RuleBook([]), map: map).ssml, "<speak>你好</speak>")
         let preview = VoiceOverRate.previewSSML("A&B", percent: 100)
         XCTAssertEqual(preview, #"<speak><prosody rate="400%">A&amp;B</prosody></speak>"#)
     }

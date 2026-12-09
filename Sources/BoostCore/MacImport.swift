@@ -16,6 +16,7 @@ extension ShareBundle {
             var scheme = source
             scheme.main = portable(source.main)
             scheme.secondary = source.secondary.map(portable)
+            scheme.third = source.third.map(portable)
             return scheme
         }
         return bundle.text()
@@ -40,9 +41,11 @@ extension ShareBundle {
             var scheme = original.clamped()
             scheme.main = local(original.main)
             scheme.secondary = scheme.secondary.map(local)
+            scheme.third = scheme.third.map(local)
             scheme.name = scheme.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if scheme.name.isEmpty { scheme.name = scheme.main.name }
             scheme.secondaryGainDB = nil
+            scheme.thirdGainDB = nil
             return scheme
         }
         let merged = bundle.merged(into: oldSchemes, rules: oldRules)

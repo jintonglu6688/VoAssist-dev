@@ -6,12 +6,11 @@ import SwiftUI
     private var player: AVAudioPlayer?
     private var generation = 0
     func stop() { generation += 1; task?.cancel(); task = nil; player?.stop(); player = nil }
-    func play(_ entry: VoiceEntry, onError: @escaping (String) -> Void) {
+    func play(_ entry: VoiceEntry, text: String, onError: @escaping (String) -> Void) {
         stop(); let token = generation
         task = Task.detached(priority: .userInitiated) { [weak self] in
             let voice = SystemVoice()
             var pcm: [Float] = []
-            let text = LanguageRuns.isChinese(entry.lang) ? "你好，这是我的声音。" : "Hello, this is my voice."
             var status = SystemVoice.Outcome.rejected
             if let resolved = voice.resolve(entry) {
                 status = voice.speak(text, voice: resolved, rate: 0.5, pitch: 1, isCancelled: { Task.isCancelled }) { pcm.append(contentsOf: $0) }

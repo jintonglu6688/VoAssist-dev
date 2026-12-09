@@ -147,14 +147,16 @@ public enum ApplePlanner {
     #endif
 
     /// `ssml` is VoiceOver's request (or our own for a preview). `cutAt`: where else the pieces are cut.
-    public static func plan(_ ssml: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap, cutAt: PieceCut = .none) -> ApplePlan {
+    public static func plan(_ ssml: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap, cutAt: PieceCut = .none,
+                            detectLanguage: ((LanguageRuns.TextPart) -> String?)? = nil) -> ApplePlan {
         #if os(macOS)
         let ssml = joinMarkedDecimals(ssml, scheme: scheme)
         #endif
+        let detector = LanguageRuns.DetectionSession(compute: detectLanguage)
         let ns = ssml as NSString
         let re = try! NSRegularExpression(pattern: "<[^>]*>|[^<]+")
         var out = ""
-        var runs: [(voice: RunVoice, text: String, pauseBefore: Bool)] = []
+        var runs: [(voice: RunVoice, text: String, pauseBefore: Bool, endsInSpokenSymbol: Bool)] = []
         // a <break>, or a sentence or paragraph boundary, since the last text: VoiceOver's pause, to be kept even where the
         // voice switches there ("App Store", 800 ms, "轻点两下以打开"; "Safari" / "按钮")
         var pauseAhead = false
@@ -162,7 +164,6 @@ public enum ApplePlanner {
         var rateStack: [Double] = [] // speed (x normal) of the open <prosody> elements
         var speed: Double?
         var meaningful: [Bool] = [] // per kept token: true for a <break>, false for text (to find leading/trailing breaks)
-        let secondaryID = scheme.secondary?.id
         var sawSpeak = false
 
         func currentSpeed() -> Double { rateStack.last ?? 1 }
@@ -174,6 +175,7 @@ public enum ApplePlanner {
         var bodyVoice: RunVoice?
         var bodyText = ""
         var bodySpeed = 1.0
+        var bodyEndsInSpokenSymbol = false
         var open: [(name: Substring, tag: String)] = []
         var cutAfter = Set<Int>() // the pieces that end at a cut after punctuation, not where the voices switch
         func emit(_ t: String) { out += t; body += t }
@@ -241,22 +243,21 @@ public enum ApplePlanner {
                 continue
             }
             if spaceAhead { emit(" "); spaceAhead = false }
-            let t = scheme.prepared(text, rules: rules)
-            guard !t.isEmpty else { continue }
+            let pieces = scheme.runs(text, rules: rules, detect: detector.detect)
+            guard pieces.contains(where: { !$0.text.isEmpty }) else { continue }
             meaningful.append(false)
-            let pieces = secondaryID == nil ? [LanguageRun(t, .main)] : LanguageRuns.split(t, mainLanguage: scheme.main.lang)
             for p in pieces where !p.text.isEmpty {
                 // a capital letter the split left on its own ("C 语言"): read as the letter, not "capital C" / "大写C"
                 // (a request that is nothing but the letter, VoiceOver moving by character, stays as it is)
                 var text = pieces.count > 1 ? LanguageRuns.lowercasingLoneCapital(p.text) : p.text
-                let reader = p.voice == .other ? scheme.secondary?.lang : scheme.main.lang
+                let reader = scheme.entry(for: p.voice)?.lang
                 if let lang = reader, !LanguageRuns.isChinese(lang) { text = LanguageRuns.westernPunctuation(text) }
-                runs.append((p.voice, text, pauseAhead && !runs.isEmpty))
+                runs.append((p.voice, text, pauseAhead && !runs.isEmpty, p.endsInSpokenSymbol))
                 pauseAhead = false
                 // nested rates are absolute for the system voice (measured): the main speed times the relative one
-                let rel = scheme.secondaryRate
-                let otherSpeed = p.voice == .other && secondaryID != nil && abs(rel - 1) > 0.001 ? min(currentSpeed() * rel, map.maxMultiplier) : nil
-                if p.voice == .other, let id = secondaryID {
+                let rel = scheme.relativeRate(for: p.voice)
+                let otherSpeed = p.voice != .main && scheme.entry(for: p.voice) != nil && abs(rel - 1) > 0.001 ? min(currentSpeed() * rel, map.maxMultiplier) : nil
+                if p.voice != .main, let id = scheme.entry(for: p.voice)?.id {
                     out += otherSpeed.map { "<voice name=\"\(id)\"><prosody rate=\"\(percent($0))\">\(encode(text))</prosody></voice>" }
                         ?? "<voice name=\"\(id)\">\(encode(text))</voice>"
                 } else {
@@ -267,10 +268,15 @@ public enum ApplePlanner {
                         closePiece()
                         bodyVoice = p.voice
                         bodySpeed = currentSpeed()
+                    } else if k == 0 && !bodyText.isEmpty && (p.endsInSpokenSymbol || bodyEndsInSpokenSymbol) {
+                        // 符号即便和前后文字同属主声音，也单独合成，避免“姜育恒.”被读成句末。
+                        closePiece()
+                        bodySpeed = currentSpeed()
                     } else if k > 0 {
                         closePiece(atCut: true)
                         bodySpeed = currentSpeed()
                     }
+                    bodyEndsInSpokenSymbol = p.endsInSpokenSymbol
                     bodyText += part
                     if let s = otherSpeed {
                         if bodyText == part { bodySpeed = s }
@@ -289,20 +295,25 @@ public enum ApplePlanner {
         }
 
         // the stretches as the system voice splits them: consecutive runs of one voice are one
-        var segs: [(voice: RunVoice, text: String, pauseBefore: Bool)] = []
+        var segs: [(voice: RunVoice, text: String, pauseBefore: Bool, endsInSpokenSymbol: Bool)] = []
         for r in runs {
-            if let last = segs.last, last.voice == r.voice { segs[segs.count - 1].text += r.text } else { segs.append(r) }
+            if let last = segs.last, last.voice == r.voice {
+                segs[segs.count - 1].text += r.text
+                segs[segs.count - 1].endsInSpokenSymbol = r.endsInSpokenSymbol
+            } else { segs.append(r) }
         }
         let mainSpeed = speed ?? 1
         let caps: [Int?] = segs.indices.dropLast().map { i in
             // VoiceOver's own pause (a break, a new sentence) where the voices switch: kept as the system voice makes it
-            segs[i + 1].pauseBefore ? nil : switchPause(after: segs[i].text, speed: mainSpeed)
+            segs[i + 1].pauseBefore ? nil : (segs[i].endsInSpokenSymbol ? 0 : switchPause(after: segs[i].text, speed: mainSpeed))
         }
         var pieceCaps: [Int?] = []
         var switchAt = 0
         for i in pieces.indices.dropLast() {
             if cutAfter.contains(i) {
                 pieceCaps.append(cutPause(after: pieces[i].text, speed: mainSpeed))
+            } else if pieces[i].voice == pieces[i + 1].voice {
+                pieceCaps.append(0) // 同一声音内独立读出的符号，不添加句号停顿。
             } else {
                 pieceCaps.append(switchAt < caps.count ? caps[switchAt] : nil)
                 switchAt += 1

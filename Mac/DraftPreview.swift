@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Audition unsaved settings without publishing a voice or writing shared files.
 struct DraftPreview: View {
-    static let sample = "请打开 Finder 窗口，输入编号 1234，然后按 Return 确认。"
+    static let sample = VoiceSamples.mixed
 
     let scheme: VoiceScheme
     var rules: [ReadingRule]?
@@ -22,7 +22,7 @@ struct DraftPreview: View {
         if let rules, !text.isEmpty {
             let pieces = BoostSynthesis.pieces(text, scheme: scheme, rules: RuleBook(rules))
             let result = testSingleRule ? RuleBook(rules).apply(text) : pieces.map { piece in
-                let voice = piece.voice == .main ? scheme.main : (scheme.secondary ?? scheme.main)
+                let voice = scheme.entry(for: piece.voice) ?? scheme.main
                 return "【\(voice.name)】\(piece.text)"
             }.joined()
             LabeledContent("朗读结果", value: result.isEmpty ? "（没有可读的内容）" : result)
@@ -50,9 +50,9 @@ struct DraftPreview: View {
         task = Task.detached(priority: .userInitiated) { [scheme, rules] in
             var samples: [Float] = []
             let book = rules.map(RuleBook.init) ?? .shared()
-            let main = SystemVoice(), other = SystemVoice()
+            let main = SystemVoice(), other = SystemVoice(), third = SystemVoice()
             let status = BoostSynthesis.runPieces(ssml: ssml, scheme: scheme, settings: .shared(), rules: book,
-                                                 main: main, other: other, isCancelled: { Task.isCancelled }) {
+                                                 main: main, other: other, third: third, isCancelled: { Task.isCancelled }) {
                 samples.append(contentsOf: $0)
             }
             guard !Task.isCancelled else { return }
@@ -61,7 +61,7 @@ struct DraftPreview: View {
                 guard !Task.isCancelled else { return }
                 synthesizing = false
                 player = audio.flatMap { try? AVAudioPlayer(data: $0) }
-                failureMessage = main.lastError ?? other.lastError ?? "没有收到音频，请检查后台语音服务。"
+                failureMessage = main.lastError ?? other.lastError ?? third.lastError ?? "没有收到音频，请检查后台语音服务。"
                 failed = player?.play() != true
             }
         }

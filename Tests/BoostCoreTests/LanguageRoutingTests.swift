@@ -1,0 +1,272 @@
+import XCTest
+@testable import BoostCore
+
+final class LanguageRoutingTests: XCTestCase {
+    let japanese = VoiceEntry(id: "com.apple.voice.compact.ja-JP.Kyoko", name: "Kyoko", lang: "ja-JP")
+    let korean = VoiceEntry(id: "com.apple.voice.compact.ko-KR.Yuna", name: "Yuna", lang: "ko-KR")
+    var scheme: VoiceScheme { VoiceScheme(name: "三语", main: .tingting, secondary: .samantha, third: japanese) }
+
+    func testPartsPreserveTextAndDoNotSplitJapaneseKanji() {
+        let text = "打开 don't Wi-Fi、今日は晴れです，MP3 @設定"
+        let parts = LanguageRuns.textParts(text)
+        XCTAssertEqual(parts.map(\.text).joined(), text)
+        XCTAssertTrue(parts.contains { $0.text == "don't Wi-Fi" && $0.kind == .latin })
+        XCTAssertTrue(parts.contains { $0.text == "今日は晴れです" && $0.kind == .nonLatin })
+        XCTAssertTrue(parts.contains { $0.text == "3" && $0.kind == .number })
+    }
+
+    func testRealDetectionAndThreeVoiceMatching() {
+        let runs = LanguageRuns.split("打开设置，Hello、今日は晴れです。", scheme: scheme)
+        XCTAssertEqual(runs, [LanguageRun("打开设置，", .main), LanguageRun("Hello、", .other), LanguageRun("今日は晴れです。", .third)])
+    }
+
+    func testNoChineseRequiredAndUnconfiguredLanguageFallsBack() {
+        let s = VoiceScheme(name: "英日韩", main: .samantha, secondary: japanese, third: korean)
+        XCTAssertFalse(s.hasDuplicateLanguages)
+        let text = "Hello こんにちは world 안녕하세요 today 中文"
+        let runs = LanguageRuns.split(text, scheme: s) { part in
+            switch part.text.trimmingCharacters(in: .whitespacesAndNewlines) { case "こんにちは": return "ja"; case "안녕하세요": return "ko"; case "中文": return "zh"; default: return "en" }
+        }
+        XCTAssertEqual(runs.map(\.text).joined(), text)
+        XCTAssertEqual(runs.map(\.voice), [.main, .other, .main, .third, .main])
+        let missingEnglish = VoiceScheme(name: "日中", main: japanese, secondary: .tingting)
+        XCTAssertEqual(LanguageRuns.split("Hello", scheme: missingEnglish), [LanguageRun("Hello", .main)])
+        XCTAssertEqual(LanguageRuns.split("不确定", scheme: s, detect: { _ in nil }), [LanguageRun("不确定", .main)])
+    }
+
+    func testNumbersSymbolsAndPunctuationKeepExistingOwnership() {
+        XCTAssertEqual(LanguageRuns.split("Hello，世界", scheme: scheme), [LanguageRun("Hello，", .other), LanguageRun("世界", .main)])
+        XCTAssertEqual(LanguageRuns.split("MP3", scheme: scheme, detect: { _ in "en" }), [LanguageRun("MP", .other), LanguageRun("3", .main)])
+        XCTAssertEqual(LanguageRuns.split("Node.js", scheme: scheme, detect: { $0.kind == .latin ? "en" : "zh" }), [LanguageRun("Node", .other), LanguageRun(".", .main, endsInSpokenSymbol: true), LanguageRun("js", .other)])
+        XCTAssertEqual(LanguageRuns.split("https://", scheme: scheme), [LanguageRun("https", .other), LanguageRun("://", .main)])
+        for text in ["。，！？", "@#$", "1234", "", "  "] {
+            XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .main)])
+        }
+        var englishMain = VoiceScheme(name: "英中", main: .samantha, secondary: .tingting)
+        englishMain.numbers = .digits
+        XCTAssertTrue(englishMain.runs("1234", rules: RuleBook([])).allSatisfy { $0.voice == .main })
+        let plan = ApplePlanner.plan("<speak>。，</speak>", scheme: scheme, rules: RuleBook([]), map: .measured)
+        XCTAssertEqual(plan.pieces.map(\.voice), [.main])
+        XCTAssertEqual(plan.pieces.map(\.text).joined(), "。，")
+    }
+
+    func testLanguageGroupsAndDuplicateValidation() {
+        for lang in ["zh-CN", "zh-TW", "zh-Hant", "yue-HK", "YUE_hk"] { XCTAssertEqual(LanguageRuns.languageGroup(lang), "zh") }
+        XCTAssertEqual(LanguageRuns.languageGroup("en-GB"), "en")
+        XCTAssertEqual(scheme.role(forLanguage: "zh-Hant"), .main)
+        var duplicate = scheme
+        duplicate.third = VoiceEntry(id: japanese.id, name: "粤语", lang: "yue-HK")
+        XCTAssertTrue(duplicate.hasDuplicateLanguages)
+        XCTAssertNil(duplicate.clamped().third)
+        duplicate.third = VoiceEntry(id: japanese.id, name: "英国英语", lang: "en-GB")
+        XCTAssertTrue(duplicate.hasDuplicateLanguages)
+        XCTAssertFalse(scheme.hasDuplicateLanguages)
+    }
+
+    func testSerializationPreservesThirdAndReadsOldSchemes() throws {
+        var s = scheme
+        s.thirdBoost = 1.7
+        XCTAssertEqual(try JSONDecoder().decode(VoiceScheme.self, from: JSONEncoder().encode(s)), s)
+        let old = """
+        {"name":"旧方案","main":{"id":"main","name":"中文","lang":"zh-CN"}}
+        """
+        let decoded = try JSONDecoder().decode(VoiceScheme.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.third)
+        XCTAssertEqual(decoded.thirdRate, 1)
+    }
+
+    func testThirdReachesBackendAndMissingUnusedVoiceDoesNotBlock() {
+        defer { SystemVoice.configureBackend(nil) }
+        for missing in [false, true] {
+            let backend = SpeechBackendTests.FakeBackend()
+            if missing { backend.missing.insert(japanese.id) }
+            SystemVoice.configureBackend { backend }
+            let status = BoostSynthesis.runPieces(ssml: "<speak>Hello，今日は晴れです。1234</speak>", scheme: scheme,
+                settings: BoostSettings(), rules: RuleBook([]), main: SystemVoice(), other: SystemVoice(), third: SystemVoice(), isCancelled: { false }) { _ in }
+            XCTAssertEqual(status, missing ? .noVoice : .ok)
+            if missing { XCTAssertTrue(backend.requests.isEmpty) }
+            else { XCTAssertEqual(backend.requests.map { $0.voice.id }, [VoiceEntry.samantha.id, japanese.id, VoiceEntry.tingting.id]) }
+            backend.requests = []
+            XCTAssertEqual(BoostSynthesis.runPieces(ssml: "<speak>Hello</speak>", scheme: scheme,
+                settings: BoostSettings(), rules: RuleBook([]), main: SystemVoice(), other: SystemVoice(), isCancelled: { false }) { _ in }, .ok)
+        }
+    }
+
+    func testLatinLanguagesAreDetectedInsteadOfForcedToEnglish() {
+        let french = VoiceEntry(id: "fr", name: "法语", lang: "fr-FR")
+        let german = VoiceEntry(id: "de", name: "德语", lang: "de-DE")
+        let s = VoiceScheme(name: "英法德", main: .samantha, secondary: french, third: german)
+        let frenchText = "Bonjour tout le monde"
+        let germanText = "Guten Morgen meine Damen und Herren"
+        XCTAssertEqual(LanguageRuns.split(frenchText, scheme: s), [LanguageRun(frenchText, .other)])
+        XCTAssertEqual(LanguageRuns.split(germanText, scheme: s), [LanguageRun(germanText, .third)])
+        XCTAssertEqual(LanguageRuns.split("안녕하세요", scheme: VoiceScheme(name: "英韩", main: .samantha, secondary: korean)),
+                       [LanguageRun("안녕하세요", .other)])
+    }
+
+    func testSpokenDotDoesNotBecomeSentencePauseAfterLanguageFallback() {
+        let plan = ApplePlanner.plan("<speak>Node.js</speak>", scheme: scheme, rules: RuleBook([]), map: .measured) {
+            $0.text == "js" ? "en" : "zh"
+        }
+        XCTAssertEqual(plan.segments, [.main, .other])
+        XCTAssertEqual(plan.switchCapMs, [0])
+    }
+
+    func testNonLatinBlockKeepsPunctuationContextAndNumbersAreSeparate() {
+        var contexts: [String] = []
+        let text = "東京、今日は2026年です。"
+        let runs = LanguageRuns.split(text, scheme: scheme) { part in
+            contexts.append(part.text)
+            return "ja"
+        }
+        XCTAssertEqual(contexts, ["東京、今日は", "年です。"])
+        XCTAssertEqual(runs, [LanguageRun("東京、今日は", .third), LanguageRun("2026", .main), LanguageRun("年です。", .third)])
+        XCTAssertEqual(runs.map(\.text).joined(), text)
+    }
+
+    func testNumericSeparatorsRemainInNumberUnits() {
+        for number in ["3.14", "1,234.56", "27.1.2", "１２.３４"] {
+            let parts = LanguageRuns.textParts("Hello " + number)
+            XCTAssertTrue(parts.contains { $0.kind == .number && $0.text == number })
+            var detected: [String] = []
+            let runs = LanguageRuns.split("Hello " + number, scheme: scheme) {
+                detected.append($0.text)
+                return "en"
+            }
+            XCTAssertEqual(detected, ["Hello"])
+            XCTAssertEqual(runs, [LanguageRun("Hello ", .other), LanguageRun(number, .main)])
+        }
+    }
+
+    func testDetectionSessionCachesExactInputsIncludingUnknownWithoutSharingRequests() {
+        var calls = 0
+        let session = LanguageRuns.DetectionSession { part in
+            calls += 1
+            return part.text == "Hello" ? "en" : nil
+        }
+        let hello = LanguageRuns.TextPart(text: "Hello", kind: .latin)
+        let unknown = LanguageRuns.TextPart(text: "C", kind: .latin)
+        XCTAssertEqual(session.detect(hello), "en")
+        XCTAssertEqual(session.detect(hello), "en")
+        XCTAssertNil(session.detect(unknown))
+        XCTAssertNil(session.detect(unknown))
+        XCTAssertEqual(calls, 2)
+        XCTAssertNil(session.detect(.init(text: "123", kind: .number)))
+        XCTAssertEqual(calls, 2)
+        let independent = LanguageRuns.DetectionSession { _ in calls += 1; return "fr" }
+        XCTAssertEqual(independent.detect(hello), "fr")
+        XCTAssertEqual(calls, 3)
+    }
+
+    func testReusedRecognizerMatchesFreshRecognitionAcrossLanguagesAndUnknownText() {
+        let session = LanguageRuns.DetectionSession()
+        let samples = ["Hello everyone", "打开设置", "今日は晴れです。", "C", "Bonjour tout le monde",
+                       "안녕하세요", "Guten Morgen meine Damen und Herren", "Safari", "東京", "Wi-Fi"]
+        for text in samples {
+            let kind: LanguageRuns.TextPart.Kind = text.first.map { LanguageRuns.isLatin($0) } == true ? .latin : .nonLatin
+            let part = LanguageRuns.TextPart(text: text, kind: kind)
+            XCTAssertEqual(session.detect(part), LanguageRuns.detectedLanguage(part), text)
+        }
+    }
+
+    func testSingleVoiceSkipsDetectionAndPreservesAllText() {
+        let text = "Hello 你好、今日は123.45円です。"
+        let single = VoiceScheme(name: "单声音", main: .tingting, secondary: nil)
+        XCTAssertEqual(LanguageRuns.split(text, scheme: single, detect: { _ in XCTFail("没有可切换的声音，无须检测"); return nil }),
+                       [LanguageRun(text, .main)])
+    }
+
+    func testPlannerSharesDetectionAcrossSSMLNodesWithoutChangingText() {
+        var calls = 0
+        let plan = ApplePlanner.plan("<speak><s>Hello</s><s>Hello</s></speak>", scheme: scheme, rules: RuleBook([]), map: .measured) { _ in
+            calls += 1
+            return "en"
+        }
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(plan.pieces.map(\.text).joined(), "HelloHello")
+        XCTAssertEqual(plan.segments, [.other])
+    }
+
+    func testUnmatchedLatinFallsBackToConfiguredEnglish() {
+        for language in ["sk", "ca", nil] as [String?] {
+            for text in ["temp", "flac"] {
+                XCTAssertEqual(LanguageRuns.split(text, scheme: scheme, detect: { _ in language }), [LanguageRun(text, .other)])
+            }
+        }
+        let englishThird = VoiceScheme(name: "日中英", main: japanese, secondary: .tingting, third: .samantha)
+        XCTAssertEqual(LanguageRuns.split("temp", scheme: englishThird, detect: { _ in "sk" }), [LanguageRun("temp", .third)])
+        let noEnglish = VoiceScheme(name: "中日", main: .tingting, secondary: japanese)
+        XCTAssertEqual(LanguageRuns.split("temp", scheme: noEnglish, detect: { _ in "sk" }), [LanguageRun("temp", .main)])
+        XCTAssertEqual(LanguageRuns.split("未知文字", scheme: scheme, detect: { _ in "ko" }), [LanguageRun("未知文字", .main)])
+    }
+
+    func testMatchedLatinLanguageTakesPriorityEvenWhenMainVoiceMatches() {
+        let slovak = VoiceEntry(id: "sk", name: "斯洛伐克语", lang: "sk-SK")
+        let s = VoiceScheme(name: "斯英日", main: slovak, secondary: .samantha, third: japanese)
+        XCTAssertEqual(LanguageRuns.split("temp", scheme: s, detect: { _ in "sk" }), [LanguageRun("temp", .main)])
+        let other = VoiceScheme(name: "中斯英", main: .tingting, secondary: slovak, third: .samantha)
+        XCTAssertEqual(LanguageRuns.split("temp", scheme: other, detect: { _ in "sk" }), [LanguageRun("temp", .other)])
+    }
+
+    func testReportedFolderAndFilenameRouteLatinWordsToEnglish() {
+        XCTAssertEqual(LanguageRuns.split("temp 文件夹", scheme: scheme),
+                       [LanguageRun("temp ", .other), LanguageRun("文件夹", .main)])
+        let text = "梅花三弄 - 姜育恒.flac 168.1 MB Flac Audio File 2026年12月6日 10:56"
+        let runs = LanguageRuns.split(text, scheme: scheme)
+        XCTAssertEqual(runs.map(\.text).joined(), text)
+        XCTAssertTrue(runs.contains { $0.voice == .other && $0.text.contains("flac") })
+        XCTAssertTrue(runs.contains { $0.voice == .other && $0.text.contains("MB Flac Audio File") })
+        XCTAssertTrue(runs.contains { $0.voice == .main && $0.text.contains("168.1") })
+        let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme, rules: RuleBook([]), map: .measured)
+        XCTAssertTrue(plan.pieces.contains { $0.voice == .other && $0.text.contains("flac") })
+    }
+
+    func testNonLatinFilenameDotUsesMainVoiceWithoutSentencePause() {
+        let chineseSecondary = VoiceScheme(name: "英中", main: .samantha, secondary: .tingting)
+        let text = "姜育恒.flac"
+        let detect: (LanguageRuns.TextPart) -> String? = { $0.kind == .latin ? "ca" : "zh" }
+        let runs = LanguageRuns.split(text, scheme: chineseSecondary, detect: detect)
+        XCTAssertEqual(runs, [LanguageRun("姜育恒", .other), LanguageRun(".", .main, endsInSpokenSymbol: true), LanguageRun("flac", .main)])
+        let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme,
+                                     rules: RuleBook([]), map: .measured, detectLanguage: detect)
+        XCTAssertEqual(plan.pieces.map(\.voice), [.main, .main, .other])
+        XCTAssertEqual(plan.pieces.map(\.text), ["姜育恒", ".", "flac"])
+        XCTAssertEqual(plan.pieceCapMs, [0, 0])
+        XCTAssertEqual(plan.switchCapMs, [0])
+        let sentence = ApplePlanner.plan("<speak>你好. Hello</speak>", scheme: scheme,
+                                         rules: RuleBook([]), map: .measured, detectLanguage: detect)
+        XCTAssertEqual(sentence.switchCapMs, [240])
+    }
+
+    func testURLDotsAreSpokenSymbolsIncludingInternationalDomainNames() {
+        for text in ["example.com", "例子.com", "example.中国", "例子.中国", "123.com"] {
+            let runs = LanguageRuns.split(text, scheme: scheme) { $0.kind == .latin ? "en" : "zh" }
+            XCTAssertEqual(runs.map(\.text).joined(), text)
+            XCTAssertTrue(runs.contains { $0.text == "." && $0.voice == .main && $0.endsInSpokenSymbol }, text)
+            let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme,
+                                         rules: RuleBook([]), map: .measured) { $0.kind == .latin ? "en" : "zh" }
+            XCTAssertTrue(plan.pieces.contains { $0.text == "." && $0.voice == .main }, text)
+            XCTAssertTrue(plan.pieceCapMs.allSatisfy { $0 == 0 }, text)
+        }
+    }
+
+    func testNumericExtensionKeepsDigitsOnMainVoice() {
+        let text = "你好.3gp"
+        let runs = LanguageRuns.split(text, scheme: scheme) { $0.kind == .latin ? nil : "zh" }
+        XCTAssertEqual(runs, [LanguageRun("你好", .main), LanguageRun(".", .main, endsInSpokenSymbol: true),
+                              LanguageRun("3", .main), LanguageRun("gp", .other)])
+        let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme,
+                                     rules: RuleBook([]), map: .measured) { $0.kind == .latin ? nil : "zh" }
+        XCTAssertEqual(plan.pieces.map(\.text), ["你好", ".", "3", "gp"])
+        XCTAssertEqual(plan.pieceCapMs, [0, 0, 0])
+    }
+
+    func testSamples() {
+        XCTAssertTrue(VoiceSamples.text(for: "ja-JP").contains("こんにちは"))
+        XCTAssertTrue(VoiceSamples.text(for: "en-GB").contains("Hello"))
+        XCTAssertTrue(VoiceSamples.text(for: "yue-HK").contains("你好"))
+        XCTAssertTrue(VoiceSamples.text(for: "ko-KR").isEmpty)
+        XCTAssertTrue(VoiceSamples.mixed.contains("1234"))
+        XCTAssertTrue(VoiceSamples.mixed.contains("今日は晴れです"))
+    }
+}

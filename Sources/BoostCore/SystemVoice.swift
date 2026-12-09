@@ -459,9 +459,7 @@ public enum BoostSynthesis {
     /// What a piece of text turns into before it is read: the rules applied (if the scheme uses them) and the numbers
     /// written out (if it asks for that), then split between the main and the secondary voice (if the scheme has one).
     public static func pieces(_ text: String, scheme: VoiceScheme, rules: RuleBook) -> [LanguageRun] {
-        let t = scheme.prepared(text, rules: rules)
-        guard t.contains(where: { $0.isLetter || $0.isNumber }) else { return [] }
-        return scheme.secondary == nil ? [LanguageRun(t, .main)] : LanguageRuns.split(t, mainLanguage: scheme.main.lang)
+        scheme.runs(text, rules: rules)
     }
 
     /// Reads VoiceOver's SSML request with the scheme and emits mono Float32 at `SystemVoice.sampleRate`. The system
@@ -476,19 +474,21 @@ public enum BoostSynthesis {
         guard let mainVoice = voice.resolve(scheme.main) else { return .noVoice }
         var scheme = scheme
         var plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map)
-        // 先经过规则、数字和分段处理，只解析这次实际需要的副声音。
-        if plan.segments.contains(.other), let entry = scheme.secondary {
+        var needsReplan = false
+        for role in [RunVoice.other, .third] where plan.segments.contains(role) {
+            guard let entry = scheme.entry(for: role) else { continue }
             let resolved = voice.resolve(entry)
             if resolved == nil && voice.backend != nil { return .noVoice }
-            scheme.secondary = resolved.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
-            plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map)
+            let actual = resolved.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
+            needsReplan = needsReplan || actual?.id != entry.id
+            if role == .other { scheme.secondary = actual } else { scheme.third = actual }
         }
+        if needsReplan { plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map) }
         #if LATENCY_PROBE
         LatencyTrace.mark("planned")
         #endif
         let proc = SegmentProcessor(sampleRate: sr, stretch: scheme.boost,
                                     trimLeading: !plan.keepLeading, trimTrailing: !plan.keepTrailing)
-        let otherGain = scheme.secondaryGain
         var stretch = 0
         var switchTo: Int? // the stretch whose sound ends the voice switch ahead
         var heardSinceSwitch = 0 // output of that stretch so far
@@ -497,7 +497,7 @@ public enum BoostSynthesis {
                 switchTo = 1
                 switching?(true)
             }
-            let others = p.segments.contains(.other) ? scheme.secondary.map { [$0.id] } ?? [] : []
+            let others = [RunVoice.other, .third].filter { p.segments.contains($0) }.compactMap { scheme.entry(for: $0)?.id }
             return voice.speak(ssml: p.ssml, voice: mainVoice, others: others, stretches: max(p.segments.count, 1),
                                isCancelled: isCancelled) { pcm, seg in
                 // a voice switch: the stretch before comes out whole right away, with only the pause its punctuation
@@ -515,9 +515,9 @@ public enum BoostSynthesis {
                 #if LATENCY_PROBE
                 LatencyTrace.mark("engine audio")
                 #endif
-                let isOther = p.segments.indices.contains(seg) && p.segments[seg] == .other
+                let gain = scheme.gain(for: p.segments.indices.contains(seg) ? p.segments[seg] : .main)
                 var x = pcm
-                if isOther && otherGain != 1 { applyGain(&x, otherGain) }
+                if gain != 1 { applyGain(&x, gain) }
                 let out = proc.push(x)
                 emit(out)
                 // the switch is over once the next voice has really got going: its first buffer can be tiny and the rest
@@ -581,37 +581,43 @@ extension BoostSynthesis {
     /// Short pieces read before come from `cache`, if given. `pace` waits until the player has no more than the seconds
     /// given in hand (`paceBelow`).
     public static func runPieces(ssml: String, scheme: VoiceScheme, settings s: BoostSettings, rules: RuleBook,
-                                 main mainSynth: SystemVoice, other otherSynth: SystemVoice, cache: SoundCache? = nil,
+                                 main mainSynth: SystemVoice, other otherSynth: SystemVoice, third suppliedThird: SystemVoice? = nil, cache: SoundCache? = nil,
                                  pace: ((TimeInterval) -> Void)? = nil, isCancelled: () -> Bool, emit: ([Float]) -> Void) -> Status {
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
         var scheme = scheme
         var plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
-        var otherVoice: ResolvedSpeechVoice?
-        if plan.pieces.contains(where: { $0.voice == .other }), let entry = scheme.secondary {
-            otherVoice = otherSynth.resolve(entry)
-            if otherVoice == nil && otherSynth.backend != nil { return .noVoice }
-            scheme.secondary = otherVoice.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
-            plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
+        let thirdSynth = suppliedThird ?? (scheme.third == nil ? otherSynth : SystemVoice())
+        let synths: [RunVoice: SystemVoice] = [.main: mainSynth, .other: otherSynth, .third: thirdSynth]
+        var voices: [RunVoice: ResolvedSpeechVoice] = [.main: mainVoice]
+        var needsReplan = false
+        for role in [RunVoice.other, .third] where plan.pieces.contains(where: { $0.voice == role }) {
+            guard let entry = scheme.entry(for: role), let synth = synths[role] else { continue }
+            let resolved = synth.resolve(entry)
+            if resolved == nil && synth.backend != nil { return .noVoice }
+            voices[role] = resolved
+            let actual = resolved.map { VoiceEntry(id: $0.identifier, name: entry.name, lang: entry.lang) }
+            needsReplan = needsReplan || actual?.id != entry.id
+            if role == .other { scheme.secondary = actual } else { scheme.third = actual }
         }
+        if needsReplan { plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt) }
         let proc = SegmentProcessor(sampleRate: sr, stretch: scheme.boost, trimLeading: !plan.keepLeading, trimTrailing: !plan.keepTrailing)
-        let otherGain = scheme.secondaryGain
         let pitch = SSML.parse(ssml).pitch
         for (i, piece) in plan.pieces.enumerated() {
-            let other = piece.voice == .other && otherVoice != nil
             #if os(macOS)
-            proc.beginStretch(at: scheme.boost(for: other ? .other : .main))
+            proc.beginStretch(at: scheme.boost(for: piece.voice))
             #endif
-            let synth = other ? otherSynth : mainSynth
-            let voice = other ? otherVoice! : mainVoice
+            let synth = synths[piece.voice] ?? mainSynth
+            let voice = voices[piece.voice] ?? mainVoice
+            let gain = scheme.gain(for: piece.voice)
             // a voice its synthesizer has not read yet takes ~250 ms longer to start: no waiting for that one
             if i > 0 && synth.loadedVoices.contains(voice.identifier) { pace?(paceBelow) }
             if isCancelled() { return .cancelled }
             func take(_ pcm: [Float]) {
                 guard !pcm.isEmpty else { return }
                 var x = pcm
-                if other && otherGain != 1 { applyGain(&x, otherGain) }
+                if gain != 1 { applyGain(&x, gain) }
                 emit(proc.push(x))
             }
             let key = cache == nil ? nil : SoundCache.key(piece.text, voice: voice.identifier, reading: piece.ssml)
@@ -655,8 +661,12 @@ extension BoostSynthesis {
     /// after punctuation (`BoostSettings.cutAt`): at 50-70 ms per utterance, 3 of 8 long items ran dry for up to 30 ms
     /// with clause cuts on an iPad (iPadOS 26.7), none without.
     public static func runPerVoice(ssml: String, scheme: VoiceScheme, settings s: BoostSettings, rules: RuleBook,
-                                   main mainSynth: SystemVoice, other otherSynth: SystemVoice, cache: SoundCache? = nil,
+                                   main mainSynth: SystemVoice, other otherSynth: SystemVoice, third suppliedThird: SystemVoice? = nil, cache: SoundCache? = nil,
                                    pace: ((TimeInterval) -> Void)? = nil, isCancelled: () -> Bool, emit: ([Float]) -> Void) -> Status {
+        #if os(macOS)
+        return runPieces(ssml: ssml, scheme: scheme, settings: s, rules: rules, main: mainSynth, other: otherSynth,
+                         third: suppliedThird, cache: cache, pace: pace, isCancelled: isCancelled, emit: emit)
+        #else
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
@@ -725,6 +735,7 @@ extension BoostSynthesis {
         // No gap after the last sound, unlike `run`: VoiceOver leaves ~50 ms between the parts of an item there, on top
         // of the audio (iPadOS 26.7 iPad), so a name and its "按钮" are apart enough.
         return .ok
+        #endif
     }
 }
 

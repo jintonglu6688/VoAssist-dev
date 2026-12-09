@@ -166,7 +166,7 @@ public class BoostAudioUnit: AVSpeechSynthesisProviderAudioUnit {
         #if os(macOS)
         worker.warm(first.id)
         #else
-        worker.warm(first.main, secondary: first.secondary)
+        worker.warm(first.main, secondary: first.secondary, third: first.third)
         #endif
     }
 

@@ -51,10 +51,13 @@ private struct MacSettings: View {
                 .keyboardShortcut("n", modifiers: .command)
             }
             if let selected {
-                Text([selected.main.name, selected.secondary?.name].compactMap { $0 }.joined(separator: " + "))
+                Text([selected.main.name, selected.secondary?.name, selected.third?.name].compactMap { $0 }.joined(separator: " + "))
                 BoostSlider(title: selected.speedLabel(.main), value: rateBinding(selected, .main))
                 if selected.secondary != nil {
                     BoostSlider(title: selected.speedLabel(.other), value: rateBinding(selected, .other))
+                }
+                if selected.third != nil {
+                    BoostSlider(title: selected.speedLabel(.third), value: rateBinding(selected, .third))
                 }
                 HStack {
                     Button("编辑方案…") {
@@ -97,7 +100,7 @@ private struct MacSettings: View {
                 }
             }
         }
-        .task(id: schemes.map { [$0.id.uuidString, $0.main.id, $0.secondary?.id ?? "", String($0.balanceVolume)] }) {
+        .task(id: schemes.map { [$0.id.uuidString, $0.main.id, $0.secondary?.id ?? "", $0.third?.id ?? "", String($0.balanceVolume)] }) {
             await calibrate()
         }
         .sheet(isPresented: $showingShare) { MacShareView(didImport: imported) }
@@ -154,16 +157,20 @@ private struct MacSettings: View {
             guard !Task.isCancelled else { return }
             if let map { _ = BoostSettings.update { if $0.rateMap == nil { $0.rateMap = map } } }
         }
-        for scheme in schemes where scheme.balanceVolume && scheme.secondaryGainDB == nil {
-            guard let other = scheme.secondary else { continue }
-            let gain = await measuredGain(scheme)
-            guard !Task.isCancelled else { return }
-            guard let gain, let current = VoiceScheme.loadIfOpen()?.first(where: { $0.id == scheme.id }),
-                  current.main == scheme.main, current.secondary == other, current.balanceVolume, current.secondaryGainDB == nil else { continue }
-            var updated = current
-            updated.secondaryGainDB = gain
-            do { schemes = try VoiceScheme.store(updated, replacing: current) }
-            catch { self.error = error.localizedDescription }
+        for scheme in schemes where scheme.balanceVolume {
+            for role in [RunVoice.other, .third] {
+                guard let entry = scheme.entry(for: role),
+                      (role == .other ? scheme.secondaryGainDB : scheme.thirdGainDB) == nil else { continue }
+                let gain = await measuredGain(scheme, role: role)
+                guard !Task.isCancelled else { return }
+                guard let gain, let current = VoiceScheme.loadIfOpen()?.first(where: { $0.id == scheme.id }),
+                      current.main == scheme.main, current.entry(for: role) == entry, current.balanceVolume,
+                      (role == .other ? current.secondaryGainDB : current.thirdGainDB) == nil else { continue }
+                var updated = current
+                if role == .other { updated.secondaryGainDB = gain } else { updated.thirdGainDB = gain }
+                do { schemes = try VoiceScheme.store(updated, replacing: current) }
+                catch { self.error = error.localizedDescription }
+            }
         }
     }
 
@@ -218,15 +225,16 @@ struct BoostSlider: View {
 
 extension VoiceScheme {
     func speedLabel(_ role: RunVoice) -> String {
-        let language = role == .main ? main.lang : secondary?.lang ?? ""
-        if LanguageRuns.isChinese(language) { return "中文语速" }
-        if language == "en" || language.hasPrefix("en-") { return "英文语速" }
-        return role == .main ? "主声音语速" : "副声音语速"
+        switch role {
+        case .main: return "主声音语速"
+        case .other: return "副声音语速"
+        case .third: return "第三声音语速"
+        }
     }
 }
 
-func measuredGain(_ scheme: VoiceScheme) async -> Double? {
-    guard let other = scheme.secondary else { return nil }
+func measuredGain(_ scheme: VoiceScheme, role: RunVoice = .other) async -> Double? {
+    guard let other = scheme.entry(for: role) else { return nil }
     return await Task.detached(priority: .utility) {
         let voice = SystemVoice()
         guard let a = Loudness.measure(voice: voice, entry: scheme.main),

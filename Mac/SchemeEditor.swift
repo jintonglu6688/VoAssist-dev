@@ -13,6 +13,7 @@ struct SchemeEditor: View {
     @State private var voices: [VoiceEntry] = []
     @State private var voiceLabels: [String: String] = [:]
     @State private var loading = true
+    @State private var samples: [String: String] = [:]
     @State private var confirmDelete = false
     @State private var error: String?
 
@@ -22,13 +23,21 @@ struct SchemeEditor: View {
     @State private var auditionID = UUID()
 
     private var otherVoices: [VoiceEntry] {
-        voices.filter { LanguageRuns.isChinese($0.lang) != LanguageRuns.isChinese(draft.language) }
+        voices.filter { candidate in
+            ![draft.main, draft.third].compactMap { $0 }.contains { LanguageRuns.languageGroup($0.lang) == LanguageRuns.languageGroup(candidate.lang) }
+        }
     }
-    private var canSave: Bool { !isNew || voices.contains { $0.id == draft.main.id } }
+    private var thirdVoices: [VoiceEntry] {
+        voices.filter { candidate in
+            ![draft.main, draft.secondary].compactMap { $0 }.contains { LanguageRuns.languageGroup($0.lang) == LanguageRuns.languageGroup(candidate.lang) }
+        }
+    }
+    private var canSave: Bool { !draft.hasDuplicateLanguages && (!isNew || voices.contains { $0.id == draft.main.id }) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(isNew ? "新建语音方案" : "编辑方案").font(.title2).accessibilityAddTraits(.isHeader)
+            ScrollView {
             Form {
                 TextField("方案名称", text: $draft.name).focused($nameFocused)
                 if loading {
@@ -40,26 +49,37 @@ struct SchemeEditor: View {
                     voicePicker("主声音", current: draft.main, options: voices, optional: false) { voice in
                         guard let voice, voice.id != draft.main.id else { return }
                         draft.main = voice
-                        if let other = draft.secondary, LanguageRuns.isChinese(other.lang) == LanguageRuns.isChinese(voice.lang) {
+                        if let other = draft.secondary, LanguageRuns.languageGroup(other.lang) == LanguageRuns.languageGroup(voice.lang) {
                             draft.secondary = nil
                         }
+                        if let third = draft.third, LanguageRuns.languageGroup(third.lang) == LanguageRuns.languageGroup(voice.lang) { draft.third = nil }
+                        draft.thirdGainDB = nil
                         draft.secondaryGainDB = nil
                     }
                     voicePicker("副声音", current: draft.secondary, options: otherVoices, optional: true) { voice in
                         if draft.secondary != voice { draft.secondary = voice; draft.secondaryGainDB = nil }
                     }
+                    voicePicker("第三声音", current: draft.third, options: thirdVoices, optional: true) { voice in
+                        if draft.third != voice { draft.third = voice; draft.thirdGainDB = nil }
+                    }
                 }
                 if !loading && !voices.isEmpty { Button("刷新可用声音", action: loadVoices) }
                 BoostSlider(title: draft.speedLabel(.main), value: Binding(get: { draft.boost }, set: {
                     if draft.secondary != nil { draft.secondaryBoost = draft.boost(for: .other) }
+                    if draft.third != nil { draft.thirdBoost = draft.boost(for: .third) }
                     draft.boost = $0
                 }))
                 if draft.secondary != nil {
                     BoostSlider(title: draft.speedLabel(.other), value: Binding(get: { draft.boost(for: .other) }, set: { draft.secondaryBoost = $0 }))
-                    Toggle("副声音音量平衡", isOn: $draft.balanceVolume)
                     DisclosureGroup("高级语速设置") {
                         BoostSlider(title: "副声音相对语速", value: $draft.secondaryRate, range: VoiceScheme.secondaryRateRange)
                     }
+                }
+                if draft.third != nil {
+                    BoostSlider(title: draft.speedLabel(.third), value: Binding(get: { draft.boost(for: .third) }, set: { draft.thirdBoost = $0 }))
+                }
+                if draft.secondary != nil || draft.third != nil {
+                    Toggle("附加声音音量平衡", isOn: $draft.balanceVolume)
                 }
                 Picker("数字读法", selection: $draft.numbers) {
                     Text("跟随系统").tag(NumberReading.system)
@@ -72,6 +92,7 @@ struct SchemeEditor: View {
                 }
                 DraftPreview(scheme: draft, showsRate: true)
             }
+            }.frame(maxHeight: 580)
             HStack {
                 if !isNew {
                     Button("删除方案…", role: .destructive) { confirmDelete = true }
@@ -102,6 +123,11 @@ struct SchemeEditor: View {
             guard draft.secondaryGainDB == nil, draft.balanceVolume, draft.secondary != nil else { return }
             let gain = await measuredGain(draft)
             if !Task.isCancelled { draft.secondaryGainDB = gain }
+        }
+        .task(id: [draft.main.id, draft.third?.id ?? "", String(draft.balanceVolume)]) {
+            guard draft.thirdGainDB == nil, draft.balanceVolume, draft.third != nil else { return }
+            let gain = await measuredGain(draft, role: .third)
+            if !Task.isCancelled { draft.thirdGainDB = gain }
         }
         .onChange(of: live) { _ in updateAudition() }
         .onChange(of: draft) { _ in
@@ -144,27 +170,33 @@ struct SchemeEditor: View {
                              choose: @escaping (VoiceEntry?) -> Void) -> some View {
         let groups = Dictionary(grouping: options, by: \.lang)
         let (common, others) = Languages.split(Array(groups.keys))
-        return LabeledContent(title) {
-            Menu(current.map { "\(voiceLabels[$0.id] ?? $0.name) · \(Locale.current.localizedString(forIdentifier: $0.lang) ?? $0.lang)" } ?? "不使用") {
-                if optional { Button("不使用副声音") { choose(nil) } }
-                ForEach(common + others, id: \.self) { lang in
-                    Menu(Languages.name(lang)) {
-                        ForEach(groups[lang] ?? [], id: \.id) { entry in
-                            Button { choose(entry) } label: {
-                                if current?.id == entry.id { Label(voiceLabels[entry.id] ?? entry.name, systemImage: "checkmark") }
-                                else { Text(voiceLabels[entry.id] ?? entry.name) }
+        return VStack(alignment: .leading) {
+            LabeledContent(title) {
+                Menu(current.map { "\(voiceLabels[$0.id] ?? $0.name) · \(Locale.current.localizedString(forIdentifier: $0.lang) ?? $0.lang)" } ?? "不使用") {
+                    if optional { Button("不使用") { samples[title] = nil; sampler.stop(); choose(nil) } }
+                    ForEach(common + others, id: \.self) { lang in
+                        Menu(Languages.name(lang)) {
+                            ForEach(groups[lang] ?? [], id: \.id) { entry in
+                                Button { samples[title] = nil; sampler.stop(); choose(entry) } label: {
+                                    if current?.id == entry.id { Label(voiceLabels[entry.id] ?? entry.name, systemImage: "checkmark") }
+                                    else { Text(voiceLabels[entry.id] ?? entry.name) }
+                                }
+                                .help(entry.id)
                             }
-                            .help(entry.id)
                         }
                     }
                 }
+                .accessibilityLabel(Text("\(title)，\(current.map { voiceLabels[$0.id] ?? $0.name } ?? "不使用")"))
+                Button("试听") {
+                    guard let current else { return }
+                    sampler.play(current, text: samples[title] ?? VoiceSamples.text(for: current.lang)) { error = $0 }
+                }
+                .accessibilityLabel(Text("试听\(title)")).disabled(!options.contains { $0.id == current?.id } || (samples[title] ?? VoiceSamples.text(for: current?.lang ?? "")).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .accessibilityLabel(Text("\(title)，\(current.map { voiceLabels[$0.id] ?? $0.name } ?? "不使用")"))
-            Button("试听") {
-                guard let current else { return }
-                sampler.play(current) { error = $0 }
+            if let current {
+                TextField("\(title)试听文字", text: Binding(get: { samples[title] ?? VoiceSamples.text(for: current.lang) }, set: { samples[title] = $0 }))
+                    .onChange(of: current.lang) { _ in samples[title] = nil; sampler.stop() }
             }
-            .accessibilityLabel(Text("试听\(title)")).disabled(!options.contains { $0.id == current?.id })
         }
     }
 
