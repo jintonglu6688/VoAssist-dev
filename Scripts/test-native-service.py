@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('app', type=Path)
 parser.add_argument('--identity', default='-', help='签名身份，默认 ad hoc')
+parser.add_argument("--latency", action="store_true", help="连续短句首音延迟测试")
 args = parser.parse_args()
 source = args.app / 'Contents/PlugIns/VoAssistMacVoice.appex/Contents/XPCServices/VoAssistNativeSpeechService.xpc'
 assert source.is_dir(), source
@@ -41,6 +42,6 @@ with tempfile.TemporaryDirectory(prefix='voassist-native-probe-') as directory:
     register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
     subprocess.run([register, '-f', str(app)], check=True)
     try:
-        subprocess.run([str(executable)], check=True, timeout=55)
+        subprocess.run([str(executable)] + (["--latency"] if args.latency else []), check=True, timeout=55)
     finally:
         subprocess.run([register, '-u', str(app)], check=True)
