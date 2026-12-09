@@ -7,6 +7,7 @@ import SwiftUI
     @Published private(set) var status = "尚未检查"
     @Published private(set) var message: String?
     @Published private(set) var busy = false
+    @Published private(set) var canEnable = false
     private var agent: SMAppService { SMAppService.agent(plistName: SpeechServiceIdentity.plist) }
     private let disabledKey = "speechServiceExplicitlyDisabled"
     private var restartID: UUID?
@@ -22,12 +23,13 @@ import SwiftUI
     }
 
     func refresh() {
+        canEnable = false
         guard missingServiceFiles.isEmpty else { status = "服务文件缺失，请重新安装完整 App"; return }
         switch agent.status {
         case .enabled: status = "已启用"
         case .requiresApproval: status = "等待系统允许后台运行"
-        case .notRegistered: status = "未启用"
-        case .notFound: status = "系统尚未找到服务注册记录，请启用服务"
+        case .notRegistered: status = "未启用"; canEnable = true
+        case .notFound: status = "系统尚未找到服务注册记录，请启用服务"; canEnable = true
         @unknown default: status = "未知状态"
         }
     }
@@ -100,6 +102,7 @@ struct SpeechServiceSettings: View {
                 .font(.callout)
             HStack {
                 Button("启用服务") { manager.enable() }
+                    .disabled(!manager.canEnable)
                 Button("重启语音引擎") { manager.restart() }
                 Button("系统后台设置") { manager.openSettings() }
             }.disabled(manager.busy)
