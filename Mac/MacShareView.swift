@@ -109,7 +109,7 @@ struct MacShareView: View {
             if schemes.count > result.addedSchemes { summary.append("已跳过非苹果主声音的方案。") }
         }
         if bundle.rules != nil { summary.append("已导入 \(result.addedRules) 条规则，跳过 \(result.skippedRules) 条重复规则。") }
-        if !missing.isEmpty { summary.append("本机缺少声音 \(missing.joined(separator: "、"))，朗读时会尝试同语言的声音。") }
+        if !missing.isEmpty { summary.append("本机缺少声音 \(missing.joined(separator: "、"))，请在方案中重新选择可用声音。") }
         return summary.joined(separator: "\n")
     }
 }

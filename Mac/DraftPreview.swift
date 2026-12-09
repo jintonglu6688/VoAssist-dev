@@ -15,6 +15,7 @@ struct DraftPreview: View {
     @State private var task: Task<Void, Never>?
     @State private var player: AVAudioPlayer?
     @State private var failed = false
+    @State private var failureMessage = ""
 
     var body: some View {
         TextField("试听文字", text: $text)
@@ -39,7 +40,7 @@ struct DraftPreview: View {
             .onChange(of: percent) { _ in stop() }
             .onChange(of: text) { _ in stop() }
             .onDisappear(perform: stop)
-            .alert("无法试听这段文字", isPresented: $failed) { Button("好") {} }
+            .alert("无法试听这段文字", isPresented: $failed) { Button("好") {} } message: { Text(failureMessage) }
     }
 
     private func play() {
@@ -49,8 +50,9 @@ struct DraftPreview: View {
         task = Task.detached(priority: .userInitiated) { [scheme, rules] in
             var samples: [Float] = []
             let book = rules.map(RuleBook.init) ?? .shared()
+            let main = SystemVoice(), other = SystemVoice()
             let status = BoostSynthesis.runPieces(ssml: ssml, scheme: scheme, settings: .shared(), rules: book,
-                                                 main: SystemVoice(), other: SystemVoice(), isCancelled: { Task.isCancelled }) {
+                                                 main: main, other: other, isCancelled: { Task.isCancelled }) {
                 samples.append(contentsOf: $0)
             }
             guard !Task.isCancelled else { return }
@@ -59,6 +61,7 @@ struct DraftPreview: View {
                 guard !Task.isCancelled else { return }
                 synthesizing = false
                 player = audio.flatMap { try? AVAudioPlayer(data: $0) }
+                failureMessage = main.lastError ?? other.lastError ?? "没有收到音频，请检查后台语音服务。"
                 failed = player?.play() != true
             }
         }

@@ -180,6 +180,15 @@ public final class SystemVoice {
     /// The rate of everything that leaves this class (the compact voices' own rate, so normally nothing is resampled).
     public static let sampleRate = 22050
 
+    private static let backendLock = NSLock()
+    private static var backendFactory: (() -> SpeechBackend)?
+    /// 在 App 或独立服务初始化时设置；iOS 不设置，继续使用原生实现。
+    public static func configureBackend(_ factory: (() -> SpeechBackend)?) {
+        backendLock.lock(); backendFactory = factory; backendLock.unlock()
+    }
+    fileprivate let backend: SpeechBackend?
+    public private(set) var lastError: String?
+
     private var synth: AVSpeechSynthesizer?
     private let router = FinishRouter()
     private var cache: [String: AVSpeechSynthesisVoice] = [:]
@@ -188,6 +197,8 @@ public final class SystemVoice {
     private var inFlight = 0       // utterances handed over whose end has not been reported yet
 
     public init() {
+        Self.backendLock.lock(); let factory = Self.backendFactory; Self.backendLock.unlock()
+        backend = factory?()
         router.onDone = { [weak self] in self?.ended() }
     }
 
@@ -212,6 +223,7 @@ public final class SystemVoice {
     public func wake() {
         lock.lock(); let b = current; lock.unlock()
         b?.wake()
+        backend?.wake()
     }
 
     /// True on a thread while it hands an utterance to the system synthesizer (`write`), and only then (see
@@ -229,13 +241,57 @@ public final class SystemVoice {
 
     /// The Apple voice behind `entry`, or the language's default Apple voice when that one is not installed. Never a
     /// third-party voice: that would be a provider again (this very extension, at worst).
-    public func resolve(_ entry: VoiceEntry) -> AVSpeechSynthesisVoice? {
-        if let v = cache[entry.id] { return v }
+    public func resolve(_ entry: VoiceEntry) -> ResolvedSpeechVoice? {
+        lastError = nil
+        if let backend {
+            do { return try backend.resolve(entry) }
+            catch { lastError = error.localizedDescription; DiagnosticLog.write("voice resolution failed: \(lastError!)"); return nil }
+        }
+        if let v = cache[entry.id] { return ResolvedSpeechVoice(entry: VoiceEntry(id: v.identifier, name: v.name, lang: v.language), native: v) }
         var v = AVSpeechSynthesisVoice(identifier: entry.id)
         if v == nil || !VoiceEntry.isWrappable(v!.identifier) { v = AVSpeechSynthesisVoice(language: entry.lang) }
         guard let voice = v, VoiceEntry.isWrappable(voice.identifier) else { return nil }
         cache[entry.id] = voice
-        return voice
+        return ResolvedSpeechVoice(entry: VoiceEntry(id: voice.identifier, name: voice.name, lang: voice.language), native: voice)
+    }
+
+    public func speak(_ text: String, voice: ResolvedSpeechVoice, rate: Float, pitch: Float,
+                      stallTimeout: TimeInterval = 4, isCancelled: () -> Bool, onPCM: ([Float]) -> Void) -> Outcome {
+        if let native = voice.native {
+            return speak(text, voice: native, rate: rate, pitch: pitch, stallTimeout: stallTimeout, isCancelled: isCancelled, onPCM: onPCM)
+        }
+        return runBackend(SpeechBackendRequest(voice: voice.entry, text: text, rate: rate, pitch: pitch,
+                                              timeout: max(stallTimeout, 15)), isCancelled: isCancelled) { pcm, _ in onPCM(pcm) }
+    }
+
+    public func speak(ssml: String, voice: ResolvedSpeechVoice, others: [String] = [], stretches: Int,
+                      stallTimeout: TimeInterval = 4, isCancelled: () -> Bool, onPCM: ([Float], Int) -> Void) -> Outcome {
+        if let native = voice.native, others.isEmpty {
+            return speak(ssml: ssml, voice: native, stretches: stretches, stallTimeout: stallTimeout, isCancelled: isCancelled, onPCM: onPCM)
+        }
+        if backend == nil, let native = voice.native {
+            return speak(ssml: ssml, voice: native, others: others, stretches: stretches, stallTimeout: stallTimeout, isCancelled: isCancelled, onPCM: onPCM)
+        }
+        return runBackend(SpeechBackendRequest(voice: voice.entry, ssml: ssml, otherVoices: others,
+                                              timeout: max(stallTimeout, 15)), isCancelled: isCancelled, onPCM: onPCM)
+    }
+
+    private func runBackend(_ request: SpeechBackendRequest, isCancelled: () -> Bool,
+                            onPCM: ([Float], Int) -> Void) -> Outcome {
+        guard let backend else { lastError = "语音后端未配置"; return .timedOut }
+        lastError = nil
+        lock.lock(); inFlight += 1; lock.unlock()
+        defer { ended() }
+        do {
+            let outcome = try backend.speak(request, isCancelled: isCancelled, onPCM: onPCM)
+            if outcome == .done { loadedVoices.formUnion([request.voice.id] + request.otherVoices) }
+            if outcome == .cancelled { stoppedAt = Date() }
+            return outcome
+        } catch {
+            lastError = error.localizedDescription
+            DiagnosticLog.write("speech backend failed: \(lastError!)")
+            return .timedOut
+        }
     }
 
     public enum Outcome: Equatable { case done, cancelled, timedOut, rejected }
@@ -421,6 +477,7 @@ public enum BoostSynthesis {
         // the secondary voice as the system has it, like the main one: another voice of its language when that one is not
         // there (the SSML names it), none when its language has none
         var scheme = scheme
+        if let o = scheme.secondary, voice.backend != nil, voice.resolve(o) == nil { return .noVoice }
         if let o = scheme.secondary { scheme.secondary = voice.resolve(o).map { VoiceEntry(id: $0.identifier, name: o.name, lang: o.lang) } }
         var plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map)
         #if LATENCY_PROBE
@@ -528,7 +585,9 @@ extension BoostSynthesis {
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
         // the secondary voice as the system has it, like the main one (see `run`)
         var scheme = scheme
+        if let o = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(o) == nil { return .noVoice }
         if let o = scheme.secondary { scheme.secondary = otherSynth.resolve(o).map { VoiceEntry(id: $0.identifier, name: o.name, lang: o.lang) } }
+        if let entry = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(entry) == nil { return .noVoice }
         let otherVoice = scheme.secondary.flatMap { otherSynth.resolve($0) }
         let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: rules, map: map, cutAt: s.cutAt)
         let proc = SegmentProcessor(sampleRate: sr, stretch: scheme.boost, trimLeading: !plan.keepLeading, trimTrailing: !plan.keepTrailing)
@@ -596,6 +655,7 @@ extension BoostSynthesis {
         let sr = SystemVoice.sampleRate
         let map = s.effectiveRateMap
         guard let mainVoice = mainSynth.resolve(scheme.main) else { return .noVoice }
+        if let entry = scheme.secondary, otherSynth.backend != nil, otherSynth.resolve(entry) == nil { return .noVoice }
         let otherVoice = scheme.secondary.flatMap { otherSynth.resolve($0) }
         let request = SSML.parse(ssml)
         let speed = min(max(request.rate, 0.1), map.maxMultiplier)

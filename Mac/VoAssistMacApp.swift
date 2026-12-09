@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct VoAssistMacApp: App {
+    init() { SystemVoice.configureBackend { RemoteSpeechBackend() } }
     var body: some Scene {
         Window("旁白助手", id: "settings") {
             MacSettings()
@@ -86,6 +87,7 @@ private struct MacSettings: View {
                 .font(.callout)
         }
         .onAppear {
+            SpeechServiceManager.shared.ensureRegistered()
             reload()
             AVSpeechSynthesisProviderVoice.updateSpeechVoices()
             if CommandLine.arguments.contains("-autotest") {

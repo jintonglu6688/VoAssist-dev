@@ -10,6 +10,16 @@ final class InstallTests: XCTestCase {
         try files.createDirectory(at: contents, withIntermediateDirectories: true)
         let info = ["CFBundleIdentifier": "com.zdyi.voassist.mac", "CFBundlePackageType": "APPL"]
         try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+        let helper = contents.appendingPathComponent("Library/VoAssistSpeech", isDirectory: true)
+        let agents = contents.appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+        try files.createDirectory(at: helper, withIntermediateDirectories: true)
+        try files.createDirectory(at: agents, withIntermediateDirectories: true)
+        let executable = helper.appendingPathComponent("VoAssistSpeechService")
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        try Data("// 测试脚本".utf8).write(to: helper.appendingPathComponent("TTSService.swift"))
+        let agent = ["BundleProgram": "Contents/Library/VoAssistSpeech/VoAssistSpeechService"]
+        try PropertyListEncoder().encode(agent).write(to: agents.appendingPathComponent("com.zdyi.voassist.mac.voice.speech.plist"))
         let applications = root.appendingPathComponent("Applications", isDirectory: true)
         try files.createDirectory(at: applications, withIntermediateDirectories: false)
         let archive = root.appendingPathComponent("payload.zip")
@@ -38,6 +48,18 @@ final class InstallTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: installed.path))
         XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("existing")), Data([42]))
         try files.removeItem(at: legacy)
+        // 主 App 标识正确，但常驻脚本漏打包时也必须拒绝安装。
+        try files.removeItem(at: helper.appendingPathComponent("TTSService.swift"))
+        let incomplete = root.appendingPathComponent("incomplete.zip")
+        let pack = Process()
+        pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        pack.arguments = ["-c", "-k", "--keepParent", app.path, incomplete.path]
+        try pack.run(); pack.waitUntilExit()
+        XCTAssertEqual(pack.terminationStatus, 0)
+        XCTAssertThrowsError(try installAssistant(incomplete, in: applications)) { error in
+            XCTAssertEqual((error as NSError).code, NSFileReadCorruptFileError)
+        }
+        XCTAssertFalse(files.fileExists(atPath: installed.path))
         try Data("invalid".utf8).write(to: archive)
         XCTAssertThrowsError(try installAssistant(archive, in: applications))
         XCTAssertFalse(files.fileExists(atPath: installed.path))

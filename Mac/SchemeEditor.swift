@@ -15,7 +15,7 @@ struct SchemeEditor: View {
     @State private var confirmDelete = false
     @State private var error: String?
 
-    @State private var sampler = AVSpeechSynthesizer()
+    @StateObject private var sampler = MacVoiceSampler()
     @State private var confirmLanguageChange = false
     @State private var live = false
     @State private var auditionID = UUID()
@@ -48,6 +48,7 @@ struct SchemeEditor: View {
                         if draft.secondary != voice { draft.secondary = voice; draft.secondaryGainDB = nil }
                     }
                 }
+                if !loading && !voices.isEmpty { Button("刷新可用声音", action: loadVoices) }
                 BoostSlider(title: draft.speedLabel(.main), value: Binding(get: { draft.boost }, set: {
                     if draft.secondary != nil { draft.secondaryBoost = draft.boost(for: .other) }
                     draft.boost = $0
@@ -111,7 +112,7 @@ struct SchemeEditor: View {
         }
         .onDisappear {
             SchemeAudition.end(owner: auditionID)
-            sampler.stopSpeaking(at: .immediate)
+            sampler.stop()
         }
         .alert("旁白助手", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
@@ -158,11 +159,8 @@ struct SchemeEditor: View {
             }
             .accessibilityLabel(Text("\(title)，\(current?.name ?? "不使用")"))
             Button("试听") {
-                guard let current, let voice = AVSpeechSynthesisVoice(identifier: current.id) else { return }
-                sampler.stopSpeaking(at: .immediate)
-                let phrase = AVSpeechUtterance(string: LanguageRuns.isChinese(current.lang) ? "你好，这是我的声音。" : "Hello, this is my voice.")
-                phrase.voice = voice
-                sampler.speak(phrase)
+                guard let current else { return }
+                sampler.play(current) { error = $0 }
             }
             .accessibilityLabel(Text("试听\(title)")).disabled(!options.contains { $0.id == current?.id })
         }
@@ -170,16 +168,20 @@ struct SchemeEditor: View {
 
     private func loadVoices() {
         loading = true
-        ExtensionProbe.usableVoices { list in
-            DispatchQueue.main.async {
-                voices = (list ?? []).filter { VoiceEntry.isWrappable($0.id) }
-                    .sorted { ($0.lang, $0.name, $0.id) < ($1.lang, $1.name, $1.id) }
+        Task {
+            let result = await Task.detached { Result { try RemoteSpeechBackend.catalogue(refresh: true) } }.value
+            switch result {
+            case .success(let catalogue):
+                voices = catalogue.voices
+                error = catalogue.warning
                 if isNew {
                     draft.main = voices.first { $0.id == draft.main.id } ?? voices.first(where: { LanguageRuns.isChinese($0.lang) }) ?? voices.first ?? draft.main
                     draft.secondary = otherVoices.first { $0.id == draft.secondary?.id } ?? otherVoices.first
                 }
-                loading = false
+            case .failure(let failure):
+                voices = []; error = failure.localizedDescription
             }
+            loading = false
         }
     }
 }

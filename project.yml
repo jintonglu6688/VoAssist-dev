@@ -19,11 +19,18 @@ settings:
     HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/CSonic/include
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "40"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "41"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
     VOASSIST_COMPONENT_SUBTYPE: VoAs
+schemes:
+  VoAssistMacInstallerTests:
+    build:
+      targets:
+        VoAssistMacInstallerTests: [test]
+    test:
+      targets: [VoAssistMacInstallerTests]
 targets:
   VoAssist:
     type: application
@@ -119,6 +126,10 @@ targets:
     productName: 旁白助手
     sources:
       - Mac/VoAssistMacApp.swift
+      - Mac/ServiceManager.swift
+      - Mac/VoiceSampler.swift
+      - Mac/Shared
+      - Mac/SpeechService/SpeechRendering.swift
       - Mac/SchemeEditor.swift
       - App/Languages.swift
       - App/ShareFormat.swift
@@ -150,6 +161,24 @@ targets:
     dependencies:
       - target: VoAssistMacVoice
         embed: true
+      - target: VoAssistSpeechService
+        embed: false
+    postBuildScripts:
+      - name: 嵌入独立语音服务和常驻脚本
+        inputFiles:
+          - "$(BUILT_PRODUCTS_DIR)/VoAssistSpeechService"
+          - "$(SRCROOT)/Mac/SpeechService/Resources/TTSService.swift"
+          - "$(SRCROOT)/Mac/SpeechService/com.zdyi.voassist.mac.voice.speech.plist"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/VoAssistSpeech/VoAssistSpeechService"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/VoAssistSpeech/TTSService.swift"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/com.zdyi.voassist.mac.voice.speech.plist"
+        script: |
+          set -eu
+          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")" "$(dirname "$SCRIPT_OUTPUT_FILE_2")"
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          cp "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+          cp "$SCRIPT_INPUT_FILE_2" "$SCRIPT_OUTPUT_FILE_2"
   VoAssistMacVoice:
     type: app-extension
     platform: macOS
@@ -157,6 +186,7 @@ targets:
       - Extension/BoostAudioUnit.swift
       - Mac/SpeechService/SpeechRendering.swift
       - Mac/MacSpeechClient.swift
+      - Mac/Shared
       - Sources/BoostCore
       - Sources/CSonic/sonic.c
     settings:
@@ -167,9 +197,6 @@ targets:
         ENABLE_APP_SANDBOX: YES
         VOASSIST_COMPONENT_SUBTYPE: VoMc
         SKIP_INSTALL: YES
-    dependencies:
-      - target: VoAssistSpeechService
-        embed: true
   VoAssistMacInstaller:
     type: application
     platform: macOS
@@ -205,24 +232,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.installer.tests
         GENERATE_INFOPLIST_FILE: YES
   VoAssistSpeechService:
-    type: xpc-service
+    type: tool
     platform: macOS
     sources:
       - path: Mac/SpeechService
-        excludes: [Info.plist]
+        excludes: [Info.plist, Resources, "*.entitlements", "*.plist"]
+      - Mac/Shared/SpeechMessages.swift
       - Extension/SynthWorker.swift
       - Sources/BoostCore
       - Sources/CSonic/sonic.c
-    info:
-      path: Mac/SpeechService/Info.plist
-      properties:
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        XPCService:
-          ServiceType: Application
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.speech
-        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
-        ENABLE_APP_SANDBOX: YES
+        CODE_SIGN_ENTITLEMENTS: Mac/SpeechService/VoAssistSpeechService.entitlements
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES

@@ -12,6 +12,7 @@ struct MacHelpView: View {
     var body: some View {
         VStack(alignment: .trailing) {
             TabView {
+                SpeechServiceSettings().tabItem { Text("后台服务") }
                 VStack(alignment: .leading, spacing: 12) {
                     Text("1. 新建语音方案，选择主声音。需要双语朗读时，再选副声音。")
                     Text("2. 打开“旁白实用工具 → 语音”，在对应语言中选择这个方案。中文方案也会出现在普通话、台湾国语和粤语列表中。")

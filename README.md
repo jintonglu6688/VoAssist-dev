@@ -90,6 +90,10 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 
 用 `xcodegen generate` 生成同一个工程，选择 **VoAssistMac** scheme 和 **My Mac**，为 Mac 宿主、语音扩展、语音服务选择同一个 Apple Development 团队后构建。Mac App Group 按签名团队派生，不需要修改 iOS 标识。部署目标为 macOS 13，本地系统集成测试环境为 Apple 芯片、macOS 26.7.3。[Mac 平台开发笔记](docs/开发笔记.md#原生-macos)
 
+构建 41 将 Mac 合成迁移到独立后台服务。助手首次打开时注册服务；如果系统要求批准，在“使用说明与诊断 → 后台服务”打开系统设置并允许后台运行。服务共享一个常驻 Swift 脚本进程，普通声音直接合成，只有脚本可见的声音通过脚本合成，声音菜单采用两种枚举中较完整的一份。脚本声音需要本机可用的 Xcode Command Line Tools；缺少工具链时显示错误并保留原生声音列表。声音不可用时需要重新选择，不会静默替换为其他声音。
+
+关闭助手窗口不停止旁白服务。卸载前先切换到其他旁白声音，在“后台服务”中选择“停用并卸载后台服务”，随后退出并删除 App；方案和规则会保留。独立服务、脚本与 LaunchAgent 配置均随完整 App 打包，开发者自行签名，仓库不包含签名证书或私钥。
+
 ## 目录
 
 | 路径 | 内容 |
@@ -97,7 +101,7 @@ open VoAssist.xcodeproj    # 选自己的 iPhone 运行
 | `Sources/BoostCore/` | 平台无关的核心：SSML 改写（`ApplePlan.swift`）、Sonic 封装、静音裁剪、语速换算、中英分段、修正规则、数字读法（`Numbers.swift`）、语音方案与分享格式、响度测量、共享设置、系统声音驱动（`SystemVoice` / `BoostSynthesis`）、扩展的播放缓冲（`AudioRing`）与它的实时模拟（`PlaybackCheck`） |
 | `Sources/CSonic/` | Sonic 原版 C 代码（NVDA 同一版本）和它的 Apache 2.0 许可证 |
 | `Extension/` | 语音扩展本体（AU、合成线程和合成器组、iOS 27 以前挡掉合成器播报的 `AnnouncementGuard`） |
-| `Mac/` | 原生 Mac 设置窗口、扩展与本地沙盒语音服务的通信 |
+| `Mac/` | 原生 Mac 设置窗口、沙盒扩展、独立语音服务及常驻 Swift 脚本 |
 | `App/` | 宿主 App：方案管理、规则管理、分享与导入、试听、诊断日志；开发用的测试工具（`-autotest`、`-latency`、`-focusTest`、`-interruptTest` 等，见开发笔记） |
 | `Sources/render-samples/` | Mac 命令行工具：用 Mac 的系统声音跑同一条处理链，输出 WAV |
 | `Tests/BoostCoreTests/` | 单元测试 |
