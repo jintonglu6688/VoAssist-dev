@@ -504,7 +504,7 @@ public enum BoostSynthesis {
                 // asks for (the end of the last stretch is the end of the request: `finish` below)
                 while stretch < seg {
                     if stretch < p.switchCapMs.count {
-                        emit(proc.endStretch(capMs: p.switchCapMs[stretch]))
+                        emit(proc.endStretch(capMs: p.switchCapMs[stretch], fixedPlaybackPause: p.switchFixedPause[stretch]))
                         if switchTo == nil { switching?(true) }
                         switchTo = stretch + 1
                         heardSinceSwitch = 0
@@ -641,7 +641,7 @@ extension BoostSynthesis {
                 case .done, .rejected: if read == .done, let k = key { cache?.keep(k, heard) }
                 }
             }
-            if i < plan.pieceCapMs.count { emit(proc.endStretch(capMs: plan.pieceCapMs[i])) }
+            if i < plan.pieceCapMs.count { emit(proc.endStretch(capMs: plan.pieceCapMs[i], fixedPlaybackPause: plan.pieceFixedPause[i])) }
         }
         emit(proc.finish())
         // two requests played back to back apart a little, as in `run`
@@ -725,7 +725,10 @@ extension BoostSynthesis {
                         }
                     }
                     // where the voices change: the pause its punctuation asks for, else none (as `ApplePlan.switchCapMs`)
-                    if i < runs.count - 1 { emit(proc.endStretch(capMs: ApplePlanner.switchPause(after: words, speed: speed))) }
+                    if i < runs.count - 1 {
+                        emit(proc.endStretch(capMs: ApplePlanner.switchPause(after: words, speed: speed, pauseMs: scheme.effectiveSwitchPauseMs),
+                                             fixedPlaybackPause: ApplePlanner.punctuationPause(after: words) == nil))
+                    }
                 }
             }
             // VoiceOver's break: silence, sped up with the rest

@@ -208,3 +208,6 @@
 "高级语速设置" = "Advanced Speed Settings";
 "（不朗读）" = "(Do not read)";
 "（没有可读的内容）" = "(No readable content)";
+
+"无标点语音衔接" = "Voice transition without punctuation";
+"仅影响当前方案；数值越大，换声音越舒缓。不随语速变化。" = "Applies only to this scheme. Higher values give voice changes more space. Unaffected by speech speed.";

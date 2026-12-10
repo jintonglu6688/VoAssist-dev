@@ -46,7 +46,7 @@ Thread {
         guard let r = NumberReading(rawValue: n) else { print("--numbers: system, values or digits"); exit(1) }
         scheme.numbers = r
     }
-    if let p = arg("--switch-pause").flatMap(Int.init) { ApplePlanner.switchPauseMs = p } // the pause at voice switches, ms at normal speed
+    if let p = arg("--switch-pause").flatMap(Int.init) { scheme.switchPauseMs = p } // the pause at voice switches, ms at normal speed
     print("scheme: main \(main.id) (\(main.lang)), secondary \(scheme.secondary?.id ?? "none")")
     var settings = BoostSettings()
     var rules = RuleBook([])

@@ -98,6 +98,51 @@ final class SpeechBackendTests: XCTestCase {
             }
         }
     }
+    func testTransitionSettingChangesSynthesizedAudioWithoutRestart() {
+        let backend = FakeBackend()
+        SystemVoice.configureBackend { backend }
+        let main = SystemVoice(), other = SystemVoice()
+        let scheme = VoiceScheme(name: "衔接测试", main: .tingting, secondary: .samantha)
+        func render(_ ms: Int) -> Int {
+            var scheme = scheme
+            scheme.switchPauseMs = ms
+            var count = 0
+            let result = BoostSynthesis.runPieces(ssml: "<speak>你好ABC</speak>", scheme: scheme,
+                settings: BoostSettings(), rules: RuleBook([]), main: main, other: other,
+                isCancelled: { false }) { count += $0.count }
+            XCTAssertEqual(result, .ok)
+            return count
+        }
+        let baseline = render(0)
+        XCTAssertEqual(render(100) - baseline, SystemVoice.sampleRate / 10)
+        XCTAssertEqual(render(0), baseline)
+    }
+
+    func testFixedTransitionSurvivesVoiceOverRateAndIndependentSpeeds() {
+        let backend = FakeBackend()
+        SystemVoice.configureBackend { backend }
+        let main = SystemVoice(), other = SystemVoice()
+        for rate in [50.0, 70, 100] {
+            for boost in [0.5, 1, 1.5, 3, 6] {
+                var scheme = VoiceScheme(name: "固定衔接", main: .tingting, secondary: .samantha)
+                scheme.boost = boost
+                scheme.secondaryBoost = 0.8
+                func render(_ ms: Int) -> Int {
+                    scheme.switchPauseMs = ms
+                    var count = 0
+                    let result = BoostSynthesis.runPieces(ssml: VoiceOverRate.previewSSML("你好ABC", percent: rate),
+                        scheme: scheme, settings: BoostSettings(), rules: RuleBook([]), main: main, other: other,
+                        isCancelled: { false }) { count += $0.count }
+                    XCTAssertEqual(result, .ok)
+                    return count
+                }
+                // 0 ms 仍保留自然余韵和变速器尾部；对比两个高于尾部长度的目标值。
+                XCTAssertEqual(render(100) - render(30), SystemVoice.sampleRate / 10 - SystemVoice.sampleRate * 30 / 1000,
+                               "VO=\(rate), boost=\(boost)")
+            }
+        }
+    }
+
     func testCancelledRequestProducesNoAudio() throws {
         let backend = FakeBackend()
         SystemVoice.configureBackend { backend }

@@ -18,12 +18,15 @@ public struct ApplePlan: Equatable {
     public var pieces: [ApplePiece]
     /// The pause where piece i ends and i+1 begins, as `switchCapMs` (a cut after punctuation: that mark's pause).
     public var pieceCapMs: [Int?]
+    /// 对应衔接是否在变速后按播放时长处理。
+    public var pieceFixedPause: [Bool]
     /// The voices in the order the system voice reads them. It ends every stretch of one voice with an empty buffer
     /// (breaks and sentences do not), so the n-th stretch of audio belongs to `segments[n]`.
     public var segments: [RunVoice]
     /// The pause where segment i ends and i+1 begins: nil = as the system voice makes it (VoiceOver's own pause there, a
     /// break or a new sentence), else in ms (`ApplePlanner.switchPause`, see `Trimmer.endStretch`).
     public var switchCapMs: [Int?]
+    public var switchFixedPause: [Bool]
     /// The request starts / ends with a `<break>`: that silence is VoiceOver's and must not be trimmed.
     public var keepLeading: Bool
     public var keepTrailing: Bool
@@ -51,11 +54,9 @@ public enum PieceCut: String, Codable, CaseIterable {
 }
 
 public enum ApplePlanner {
-    /// The pause where the voices switch without punctuation between them, in ms at the normal speed (shorter as the
-    /// voice speaks faster, like the voice's own pauses), on top of the voices' own soft ends, which stay. 0 by ear:
-    /// build 3's ~30 ms felt like a break; none with the soft ends cut away (build 4) very odd. Not a user
-    /// setting; `render-samples --switch-pause` tries others.
-    public static var switchPauseMs = 0
+    /// 无标点换声音时的衔接时间，默认播放时长为 30 ms，不随语速缩短。
+    /// 裁剪器在这段时间内保留轻微余韵；实际合成使用每次请求读取的设置。
+    public static let switchPauseMs = 30
 
     /// The pause where the voices switch after a punctuation mark, in ms at the normal speed: the main voice's own pause
     /// there. Each voice ends its piece as an utterance, which keeps almost none of it (28-44 ms where Tingting reading
@@ -103,15 +104,20 @@ public enum ApplePlanner {
         return parts
     }
 
-    /// The pause (ms) where the voices switch after `text`, read at `speed` (shorter as the voice speaks faster, like
-    /// its own pauses): a punctuation mark's (`clausePauseMs`, `sentencePauseMs`), else `switchPauseMs`. A stretch that
-    /// is only a symbol read out (the dot of "Node.js") is no full stop.
-    public static func switchPause(after text: String, speed: Double) -> Int {
-        var ms = switchPauseMs
-        if text.contains(where: { $0.isLetter || $0.isNumber }), let end = text.trimmingCharacters(in: .whitespaces).last {
-            if clauseMarks.contains(end) { ms = clausePauseMs } else if sentenceMarks.contains(end) { ms = sentencePauseMs }
+    /// 无标点衔接返回最终播放时长；标点停顿仍按朗读语速换算。
+    public static func switchPause(after text: String, speed: Double, pauseMs: Int = switchPauseMs) -> Int {
+        if let punctuation = punctuationPause(after: text) {
+            return Int((Double(punctuation) / max(speed, 0.1)).rounded())
         }
-        return Int((Double(ms) / max(speed, 0.1)).rounded())
+        return min(100, max(0, pauseMs))
+    }
+
+    static func punctuationPause(after text: String) -> Int? {
+        guard text.contains(where: { $0.isLetter || $0.isNumber }),
+              let end = text.trimmingCharacters(in: .whitespaces).last else { return nil }
+        if clauseMarks.contains(end) { return clausePauseMs }
+        if sentenceMarks.contains(end) { return sentencePauseMs }
+        return nil
     }
 
     /// The pause (ms) at a cut after `part` (`cut`), read at `speed`: its mark's, as where the voices switch.
@@ -148,7 +154,7 @@ public enum ApplePlanner {
 
     /// `ssml` is VoiceOver's request (or our own for a preview). `cutAt`: where else the pieces are cut.
     public static func plan(_ ssml: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap, cutAt: PieceCut = .none,
-                            detectLanguage: ((LanguageRuns.TextPart) -> String?)? = nil) -> ApplePlan {
+                            switchPauseMs: Int? = nil, detectLanguage: ((LanguageRuns.TextPart) -> String?)? = nil) -> ApplePlan {
         #if os(macOS)
         let ssml = joinMarkedDecimals(ssml, scheme: scheme)
         #endif
@@ -305,22 +311,33 @@ public enum ApplePlanner {
         let mainSpeed = speed ?? 1
         let caps: [Int?] = segs.indices.dropLast().map { i in
             // VoiceOver's own pause (a break, a new sentence) where the voices switch: kept as the system voice makes it
-            segs[i + 1].pauseBefore ? nil : (segs[i].endsInSpokenSymbol ? 0 : switchPause(after: segs[i].text, speed: mainSpeed))
+            if segs[i + 1].pauseBefore { return nil }
+            if segs[i].endsInSpokenSymbol { return 0 }
+            return switchPause(after: segs[i].text, speed: mainSpeed,
+                               pauseMs: switchPauseMs ?? scheme.effectiveSwitchPauseMs)
+        }
+        let fixedPauses = segs.indices.dropLast().map { i in
+            !segs[i + 1].pauseBefore && !segs[i].endsInSpokenSymbol && punctuationPause(after: segs[i].text) == nil
         }
         var pieceCaps: [Int?] = []
+        var pieceFixedPauses: [Bool] = []
         var switchAt = 0
         for i in pieces.indices.dropLast() {
             if cutAfter.contains(i) {
                 pieceCaps.append(cutPause(after: pieces[i].text, speed: mainSpeed))
+                pieceFixedPauses.append(false)
             } else if pieces[i].voice == pieces[i + 1].voice {
                 pieceCaps.append(0) // 同一声音内独立读出的符号，不添加句号停顿。
+                pieceFixedPauses.append(false)
             } else {
                 pieceCaps.append(switchAt < caps.count ? caps[switchAt] : nil)
+                pieceFixedPauses.append(switchAt < fixedPauses.count && fixedPauses[switchAt])
                 switchAt += 1
             }
         }
         let hasText = runs.contains { $0.text.contains { $0.isLetter || $0.isNumber } }
-        return ApplePlan(ssml: out, pieces: pieces, pieceCapMs: pieceCaps, segments: segs.map(\.voice), switchCapMs: caps,
+        return ApplePlan(ssml: out, pieces: pieces, pieceCapMs: pieceCaps, pieceFixedPause: pieceFixedPauses,
+                         segments: segs.map(\.voice), switchCapMs: caps, switchFixedPause: fixedPauses,
                          keepLeading: meaningful.first ?? false, keepTrailing: meaningful.last ?? false,
                          hasText: hasText, speed: mainSpeed)
     }

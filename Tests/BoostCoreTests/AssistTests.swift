@@ -233,8 +233,8 @@ final class ApplePlanTests: XCTestCase {
 
     // 这些用例验证 SSML、停顿和合成片段结构，不依赖系统模型对品牌名或单字母的预测。
     private func deterministicPlan(_ text: String, scheme: VoiceScheme, rules: RuleBook, map: RateMap,
-                                   cutAt: PieceCut = .none) -> ApplePlan {
-        ApplePlanner.plan(text, scheme: scheme, rules: rules, map: map, cutAt: cutAt) {
+                                   cutAt: PieceCut = .none, switchPauseMs: Int? = nil) -> ApplePlan {
+        ApplePlanner.plan(text, scheme: scheme, rules: rules, map: map, cutAt: cutAt, switchPauseMs: switchPauseMs) {
             $0.kind == .latin ? "en" : "zh"
         }
     }
@@ -253,18 +253,35 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertTrue(p.hasText)
     }
 
+    func testCustomTransitionDoesNotChangePunctuationOrExplicitBreaks() {
+        for ms in [0, 40, 100] {
+            let plan = ApplePlanner.plan("<speak>你好ABC，中文<break time=\"500ms\"/>Hello</speak>",
+                                         scheme: tt, rules: RuleBook([]), map: map, switchPauseMs: ms,
+                                         detectLanguage: { $0.kind == .latin ? "en" : "zh" })
+            XCTAssertEqual(plan.switchCapMs, [ms, 300, nil])
+            XCTAssertEqual(plan.switchFixedPause, [true, false, false])
+            XCTAssertEqual(plan.pieceFixedPause, [true, false, false])
+            XCTAssertEqual(ApplePlanner.switchPause(after: "你好", speed: 2, pauseMs: ms), ms)
+        }
+    }
+
+    func testUnpunctuatedChineseEnglishTransition() {
+        let plan = deterministicPlan("<speak>你好ABC</speak>", scheme: tt, rules: RuleBook([]), map: map)
+        XCTAssertEqual(plan.segments, [.main, .other])
+        XCTAssertEqual(plan.switchCapMs, [30])
+        XCTAssertEqual(plan.pieceCapMs, [30])
+    }
+
     func testOtherLanguageGoesToTheSecondaryVoiceInPlace() {
         let p = deterministicPlan("<speak>打开 Safari 浏览器，Hello.</speak>", scheme: tt, rules: RuleBook([]), map: map)
         let sam = #"<voice name="\#(VoiceEntry.samantha.id)">"#
         XCTAssertEqual(p.ssml, "<speak>打开 \(sam)Safari </voice>浏览器，\(sam)Hello.</voice></speak>")
         XCTAssertEqual(p.segments, [.main, .other, .main, .other])
-        // a switch without punctuation adds no pause to the voices' own soft ends; after "，" the main voice's own pause
-        XCTAssertEqual(p.switchCapMs, [0, 0, 300])
-        // a pause, when one is set, gets shorter as the voice speaks faster (VoiceOver 100 % = about 4x)
-        ApplePlanner.switchPauseMs = 15
-        defer { ApplePlanner.switchPauseMs = 0 }
-        let fast = deterministicPlan(#"<speak><prosody rate="400%">打开 Safari 浏览器</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
-        XCTAssertEqual(fast.switchCapMs, [4, 4])
+        // a switch without punctuation allows a short transition; after "，" the main voice's own pause
+        XCTAssertEqual(p.switchCapMs, [30, 30, 300])
+        // 无标点衔接保持指定播放时长，不受旁白语速影响。
+        let fast = deterministicPlan(#"<speak><prosody rate="400%">打开 Safari 浏览器</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map, switchPauseMs: 15)
+        XCTAssertEqual(fast.switchCapMs, [15, 15])
     }
 
     /// VoiceOver's pause where the voices switch stays: "App Store", a break, then the hint; "Safari" / "按钮".
@@ -277,7 +294,7 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertEqual(trait.switchCapMs, [nil])
         // inside a sentence the voices still join closely
         let joined = deterministicPlan("<speak><s>打开 Safari 浏览器</s></speak>", scheme: tt, rules: RuleBook([]), map: map)
-        XCTAssertEqual(joined.switchCapMs, [0, 0])
+        XCTAssertEqual(joined.switchCapMs, [30, 30])
     }
 
     func testCutAfterPunctuation() {
@@ -305,7 +322,7 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertEqual(cut.pieces.map(\.text), ["打开设置页面，", "再找到 ", "Safari ", "浏览器窗口。", "然后轻点两下"])
         XCTAssertEqual(cut.pieces.map(\.voice), [.main, .main, .other, .main, .main])
         // the clause and sentence marks' pauses at half the time at twice the speed, the switches as before
-        XCTAssertEqual(cut.pieceCapMs, [150, 0, 0, 120])
+        XCTAssertEqual(cut.pieceCapMs, [150, 30, 30, 120])
         // each piece a whole SSML of its own
         XCTAssertEqual(cut.pieces[1].ssml, #"<speak><prosody rate="200%">再找到 </prosody></speak>"#)
     }
@@ -326,7 +343,7 @@ final class ApplePlanTests: XCTestCase {
         // "Node.js": the dot is read by the main voice and is no full stop, so no pause after it
         let p = deterministicPlan("<speak>Node.js 和 Hello. 你好</speak>", scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(p.segments, [.other, .main, .other, .main, .other, .main])
-        XCTAssertEqual(p.switchCapMs, [0, 0, 0, 0, 240])
+        XCTAssertEqual(p.switchCapMs, [30, 0, 30, 30, 240])
     }
 
     /// Where the voices switch after a punctuation mark: the pause the main voice makes there, shorter as it speaks faster.
@@ -335,8 +352,8 @@ final class ApplePlanTests: XCTestCase {
         XCTAssertEqual(ApplePlanner.switchPause(after: "Wi-Fi、", speed: 1), 300)
         XCTAssertEqual(ApplePlanner.switchPause(after: "下载完成。", speed: 1), 240)
         XCTAssertEqual(ApplePlanner.switchPause(after: "Hello, ", speed: 2), 150)
-        XCTAssertEqual(ApplePlanner.switchPause(after: "打开", speed: 1), 0)
-        XCTAssertEqual(ApplePlanner.switchPause(after: ".", speed: 1), 0, "a dot read out is no full stop")
+        XCTAssertEqual(ApplePlanner.switchPause(after: "打开", speed: 1), 30)
+        XCTAssertEqual(ApplePlanner.switchPause(after: ".", speed: 1), 30, "a dot read out is no full stop")
         let fast = deterministicPlan(#"<speak><prosody rate="400%">设置，Safari</prosody></speak>"#, scheme: tt, rules: RuleBook([]), map: map)
         XCTAssertEqual(fast.switchCapMs, [75])
     }
@@ -388,7 +405,7 @@ final class ApplePlanTests: XCTestCase {
             #"<speak><prosody rate="100%" volume="-1.9382001dB"><s>Safari</s></prosody></speak>"#,
             #"<speak><prosody rate="100%" volume="-1.9382001dB"><s>浏览器</s><s>按钮</s></prosody></speak>"#,
         ])
-        XCTAssertEqual(p.switchCapMs, [0, 0])
+        XCTAssertEqual(p.switchCapMs, [30, 30])
     }
 
     /// Every piece is well-formed for the system voice.
@@ -525,6 +542,25 @@ final class SharedFileTests: XCTestCase {
         XCTAssertEqual(try VoiceScheme.remove(draft), [other])
         XCTAssertEqual(try VoiceScheme.remove(other), [])
         XCTAssertEqual(VoiceScheme.load(), [])
+    }
+
+    func testTransitionIsSavedAndSharedPerScheme() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        SharedStore.testContainer = dir
+        defer { SharedStore.testContainer = nil; try? FileManager.default.removeItem(at: dir) }
+        let first = VoiceScheme(name: "方案一", main: .tingting, secondary: .samantha)
+        let second = VoiceScheme(name: "方案二", main: .tingting, secondary: .samantha)
+        _ = try VoiceScheme.store(first)
+        _ = try VoiceScheme.store(second)
+        var edited = first
+        edited.switchPauseMs = 75
+        _ = try VoiceScheme.store(edited, replacing: first)
+        let loaded = try XCTUnwrap(VoiceScheme.loadIfOpen())
+        XCTAssertEqual(loaded.first { $0.id == first.id }?.switchPauseMs, 75)
+        XCTAssertEqual(loaded.first { $0.id == second.id }?.switchPauseMs, 30)
+        let shared = try XCTUnwrap(ShareBundle.parse(ShareBundle(schemes: [edited, second], rules: nil).text()))
+        XCTAssertEqual(shared.schemes?.map(\.switchPauseMs), [75, 30])
     }
 
     func testCalibrationDuringEditingAndRestoringADeletedDefault() throws {
@@ -755,6 +791,19 @@ final class DiagnosticLogTests: XCTestCase {
         XCTAssertLessThan(all.utf8.count, 2 * DiagnosticLog.maxBytes + 20_000)
         XCTAssertFalse(all.contains("] 0 x"), "the oldest are gone")
         XCTAssertTrue(all.contains("] 249 x"))
+    }
+
+    func testSwitchPauseSchemeCompatibilityAndBounds() throws {
+        let original = VoiceScheme(name: "旧方案", main: .tingting, secondary: .samantha)
+        let base = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        for (value, expected): (Any?, Int) in [(nil, 30), (0, 0), (100, 100), (-1, 0), (101, 100), ("bad", 30)] {
+            var json = base
+            json["switchPauseMs"] = value
+            let scheme = try JSONDecoder().decode(VoiceScheme.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertEqual(scheme.effectiveSwitchPauseMs, expected)
+            let restored = try JSONDecoder().decode(VoiceScheme.self, from: JSONEncoder().encode(scheme))
+            XCTAssertEqual(restored.effectiveSwitchPauseMs, expected)
+        }
     }
 
     func testSettingsWithoutTheLogFields() throws {

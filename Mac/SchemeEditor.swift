@@ -5,13 +5,14 @@ struct SchemeEditor: View {
     @State var draft: VoiceScheme
     let isNew: Bool
     let originalLanguage: String
+    @ObservedObject var voiceCatalog: VoiceMenuCatalog
     let save: (VoiceScheme) throws -> Void
     let remove: () throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var nameFocused: Bool
-    @State private var voices: [VoiceEntry] = []
-    @State private var voiceLabels: [String: String] = [:]
+    private var voices: [VoiceEntry] { voiceCatalog.voices }
+    private var voiceLabels: [String: String] { voiceCatalog.labels }
     @State private var loading = true
     @State private var samples: [String: String] = [:]
     @State private var confirmDelete = false
@@ -76,6 +77,10 @@ struct SchemeEditor: View {
                 if draft.third != nil {
                     BoostSlider(title: draft.speedLabel(.third), value: Binding(get: { draft.boost(for: .third) }, set: { draft.thirdBoost = $0 }))
                 }
+                TransitionSlider(value: Binding(get: { Double(draft.effectiveSwitchPauseMs) }, set: {
+                    draft.switchPauseMs = min(100, max(0, Int($0.rounded())))
+                }))
+                .disabled(draft.secondary == nil && draft.third == nil)
                 if draft.secondary != nil || draft.third != nil {
                     Toggle(L10n.text("附加声音音量平衡"), isOn: $draft.balanceVolume)
                 }
@@ -271,20 +276,51 @@ struct SchemeEditor: View {
     private func loadVoices() {
         loading = true
         Task {
-            let result = await Task.detached { Result<SpeechCatalog, Error> { NativeOrRemoteSpeechBackend.catalogue(refresh: true) } }.value
-            switch result {
-            case .success(let catalogue):
-                voices = catalogue.voices
-                voiceLabels = VoiceDisplayNames.labels(for: voices)
-                error = catalogue.warning
-                if isNew {
-                    draft.main = voices.first { $0.id == draft.main.id } ?? voices.first(where: { LanguageRuns.isChinese($0.lang) }) ?? voices.first ?? draft.main
-                    draft.secondary = voices.first { $0.id == draft.secondary?.id } ?? voices.first { LanguageRuns.languageGroup($0.lang) != LanguageRuns.languageGroup(draft.main.lang) }
-                }
-            case .failure(let failure):
-                voices = []; voiceLabels = [:]; error = failure.localizedDescription
+            guard let catalogue = await voiceCatalog.refresh() else { loading = false; return }
+            error = catalogue.warning
+            if isNew {
+                draft.main = voices.first { $0.id == draft.main.id } ?? voices.first(where: { LanguageRuns.isChinese($0.lang) }) ?? voices.first ?? draft.main
+                draft.secondary = voices.first { $0.id == draft.secondary?.id } ?? voices.first { LanguageRuns.languageGroup($0.lang) != LanguageRuns.languageGroup(draft.main.lang) }
             }
             loading = false
         }
+    }
+}
+
+struct TransitionSlider: View {
+    @Binding var value: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Slider(value: $value, in: 0...100, step: 1) {
+                    Text(L10n.text("无标点语音衔接"))
+                }
+                .accessibilityLabel(Text(L10n.text("无标点语音衔接")))
+                .accessibilityValue(Text("\(Int(value)) ms"))
+                Text("\(Int(value)) ms").monospacedDigit()
+                    .frame(minWidth: 58, alignment: .trailing).accessibilityHidden(true)
+            }
+            Text(L10n.text("仅影响当前方案；数值越大，换声音越舒缓。不随语速变化。"))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 主界面和编辑菜单共享同一份目录及名称，避免启动时的回退目录与刷新后的菜单不一致。
+@MainActor
+final class VoiceMenuCatalog: ObservableObject {
+    @Published private(set) var voices: [VoiceEntry] = []
+    @Published private(set) var labels: [String: String] = [:]
+    private var generation = UUID()
+
+    func refresh() async -> SpeechCatalog? {
+        let request = UUID()
+        generation = request
+        let catalogue = await Task.detached { NativeOrRemoteSpeechBackend.catalogue(refresh: true) }.value
+        guard !Task.isCancelled, generation == request else { return nil }
+        voices = catalogue.voices
+        labels = VoiceDisplayNames.labels(for: catalogue.voices)
+        return catalogue
     }
 }

@@ -21,6 +21,7 @@ private struct SchemeDraft: Identifiable {
 }
 
 private struct MacSettings: View {
+    @StateObject private var voiceCatalog = VoiceMenuCatalog()
     @State private var schemes: [VoiceScheme] = []
     @SceneStorage("settingsScheme") private var selection = VoiceScheme.defaultTingting.id.uuidString
     @State private var editing: SchemeDraft?
@@ -51,14 +52,12 @@ private struct MacSettings: View {
                 .keyboardShortcut("n", modifiers: .command)
             }
             if let selected {
-                Text([selected.main.name, selected.secondary?.name, selected.third?.name].compactMap { $0 }.joined(separator: " + "))
+                Text([selected.main, selected.secondary, selected.third].compactMap { $0 }.map { voiceCatalog.labels[$0.id] ?? $0.name }.joined(separator: " + "))
                 BoostSlider(title: selected.speedLabel(.main), value: rateBinding(selected, .main))
-                if selected.secondary != nil {
-                    BoostSlider(title: selected.speedLabel(.other), value: rateBinding(selected, .other))
-                }
-                if selected.third != nil {
-                    BoostSlider(title: selected.speedLabel(.third), value: rateBinding(selected, .third))
-                }
+                BoostSlider(title: selected.speedLabel(.other), value: rateBinding(selected, .other))
+                    .disabled(selected.secondary == nil)
+                BoostSlider(title: selected.speedLabel(.third), value: rateBinding(selected, .third))
+                    .disabled(selected.third == nil)
                 AdaptiveActions {
                     Button(L10n.text("编辑方案…")) {
                         preview.stopSpeaking(at: .immediate)
@@ -103,6 +102,9 @@ private struct MacSettings: View {
         .task(id: schemes.map { [$0.id.uuidString, $0.main.id, $0.secondary?.id ?? "", $0.third?.id ?? "", String($0.balanceVolume)] }) {
             await calibrate()
         }
+        .task(id: [selection] + schemes.flatMap { [$0.main.id, $0.secondary?.id ?? "", $0.third?.id ?? ""] }) {
+            _ = await voiceCatalog.refresh()
+        }
         .sheet(isPresented: $showingShare) { MacShareView(didImport: imported) }
         .onOpenURL { url in
             Task { @MainActor in
@@ -116,7 +118,7 @@ private struct MacSettings: View {
         .sheet(item: $editing) { request in
             let original = request.scheme
             let isNew = request.isNew
-            SchemeEditor(draft: original, isNew: isNew, originalLanguage: original.language) { draft in
+            SchemeEditor(draft: original, isNew: isNew, originalLanguage: original.language, voiceCatalog: voiceCatalog) { draft in
                 schemes = try VoiceScheme.store(draft, replacing: isNew ? nil : original)
                 selection = draft.id.uuidString
                 if isNew || original.name != draft.name || original.language != draft.language {

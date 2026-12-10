@@ -79,7 +79,7 @@ public final class Trimmer {
     /// `capMs` nil (VoiceOver puts a break or a new sentence there): the pause stays as the voice made it, the next voice's
     /// leading silence included. Otherwise (no punctuation there, or the pause a punctuation mark asks for, see
     /// `ApplePlanner.switchPause`) it becomes
-    /// `capMs`: what the voice made after its last sound (the fading decay, then silence), cut or padded to that. The
+    /// `capMs`: what the voice made after its last sound, cut or padded to that, but never shorter than its bounded decay. The
     /// sounds themselves keep their natural ends and starts (cutting the soft end of the last syllable away, with no
     /// pause at all, sounded very odd); the next voice's leading silence is dropped (bar a short lead-in).
     public func endStretch(capMs: Int?) -> [Float] {
@@ -91,7 +91,8 @@ public final class Trimmer {
         }
         guard started else { return out }
         if let cap = capMs {
-            let n = Int(Double(cap) * perMs)
+            // 衔接时间包含余韵，避免额外叠加停顿；最多保留 60 ms 的轻微收尾。
+            let n = max(Int(Double(cap) * perMs), decayLength())
             var pause = Array(pending.prefix(n))
             if pending.count > n { Trimmer.fadeTail(&pause, gapFade) }
             pause += [Float](repeating: 0, count: n - pause.count)

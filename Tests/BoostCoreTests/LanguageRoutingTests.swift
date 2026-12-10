@@ -246,7 +246,8 @@ final class LanguageRoutingTests: XCTestCase {
             let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme,
                                          rules: RuleBook([]), map: .measured) { $0.kind == .latin ? "en" : "zh" }
             XCTAssertTrue(plan.pieces.contains { $0.text == "." && $0.voice == .main }, text)
-            XCTAssertTrue(plan.pieceCapMs.allSatisfy { $0 == 0 }, text)
+            let expected: [Int?] = text.hasPrefix("example.") ? [30, 0] : [0, 0]
+            XCTAssertEqual(plan.pieceCapMs, expected, text)
         }
     }
 
@@ -258,7 +259,7 @@ final class LanguageRoutingTests: XCTestCase {
         let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme,
                                      rules: RuleBook([]), map: .measured) { $0.kind == .latin ? nil : "zh" }
         XCTAssertEqual(plan.pieces.map(\.text), ["你好", ".", "3", "gp"])
-        XCTAssertEqual(plan.pieceCapMs, [0, 0, 0])
+        XCTAssertEqual(plan.pieceCapMs, [0, 0, 30])
     }
 
     func testFilenameDotAfterSymbolSequencesStaysSeparateAndHasNoSentencePause() {
