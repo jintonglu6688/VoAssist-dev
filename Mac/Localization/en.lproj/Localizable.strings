@@ -26,7 +26,7 @@
 "停用并卸载后台服务…" = "Disable and Unregister Service…";
 "停用所选规则" = "Disable Selected Rule";
 "关闭窗口或退出助手不会停用后台服务，旁白仍可使用方案。手动停用后，需要再次点击“启用服务”，不会因重新打开助手而自动启用。" = "Closing the window or quitting the app leaves the background service available to VoiceOver. If you disable it manually, click Enable Service to enable it again; reopening the app will not enable it automatically.";
-"关闭窗口或退出助手不会停用服务。更新或删除 App 前，请先将旁白切换到系统语音，再停用并卸载后台服务。" = "Closing the window or quitting the app does not disable the service. Before updating or removing the app, switch VoiceOver to a system voice, then disable and unregister the background service.";
+"关闭窗口或退出助手不会停用服务。使用 DMG 中的安装器更新时，先切换到系统内置语音并确认，安装器会自动停止服务。手动替换或删除 App 前，请先停用并卸载后台服务。" = "Closing the window or quitting does not stop the service. To update with the installer in the DMG, switch to a built-in system voice and confirm; the installer stops services automatically. Before manually replacing or deleting the app, disable and uninstall the background service.";
 "分享与导入" = "Share and Import";
 "分享与导入…" = "Share and Import…";
 "分享文件" = "Share File";
@@ -120,7 +120,7 @@
 "暂时读不到本机声音，请稍后重试。" = "Local voices are temporarily unavailable. Please try again later.";
 "更多" = "More";
 "更换主语音时，重复的副语音会自动设为“不使用”，并弹框通知。两个副语音重复时，会询问是否清除另一个；选“是”保留当前选择，选“否”将当前副语音设为“不使用”。副语音与主语音重复时，当前副语音会设为“不使用”，并弹框提示。保存时还会检查主语音及语言重复情况。" = "Changing the primary voice automatically clears any secondary voice with the same language and shows a notice. If two secondary voices use the same language, you are asked whether to clear the other one. Yes keeps your new selection; No sets the current secondary voice to Not Used. Selecting a secondary voice with the primary voice's language sets it to Not Used and shows a notice. Saving also checks that a primary voice is selected and languages are unique.";
-"更新或删除 App 前，请先将旁白切换到系统语音，再点“停用并卸载后台服务”，完成后退出助手。此操作保留方案和朗读修正规则。更新后打开助手，重新启用服务并选择方案；删除 App 则在停用并退出后将它移到废纸篓。" = "Before updating or removing the app, switch VoiceOver to a system voice, click Disable and Unregister Service, then quit the app. Your schemes and pronunciation rules are preserved. After updating, open the app, enable the service again, and select your scheme. To remove the app, move it to the Trash after disabling the service and quitting.";
+"推荐使用 DMG 中的“安装旁白助手”更新。先将旁白切换到系统内置语音，并在安装提示中点击“确定”；安装器会显示进度，自动停止旧服务、退出助手并替换应用，保留方案和规则。手动替换或删除 App 时，仍须先切换系统语音、停用后台服务并退出旧版进程。" = "Use Install VoAssist in the DMG to update. Switch VoiceOver to a built-in system voice, then click OK in the installation prompt. The installer displays status, stops old services, quits the assistant and replaces the app, keeping your schemes and rules. For manual replacement or removal, first switch to a system voice, disable the background service and quit old processes.";
 "替换为" = "Replace With";
 "服务与帮助…" = "Service and Help…";
 "服务文件缺失，请重新安装完整 App" = "Service files are missing. Reinstall the complete app.";

@@ -90,7 +90,7 @@ private struct MacSettings: View {
                 .font(.callout)
         }
         .onAppear {
-            SpeechServiceManager.shared.ensureRegistered()
+            SpeechServiceManager.shared.startAfterLaunch()
             reload()
             AVSpeechSynthesisProviderVoice.updateSpeechVoices()
             if CommandLine.arguments.contains("-autotest") {
