@@ -261,6 +261,53 @@ final class LanguageRoutingTests: XCTestCase {
         XCTAssertEqual(plan.pieceCapMs, [0, 0, 0])
     }
 
+    func testFilenameDotAfterSymbolSequencesStaysSeparateAndHasNoSentencePause() {
+        for stem in ["带着铁路到大明(灵灵吼)", "带着铁路到大明（灵灵吼）", "书名[作者]", "书名（作者[修订]）", "书名【修订】", "书名{修订}", "书名“修订”", "书名_", "书名-", "书名@#", "书名(修订)_", "书名(修订)   ", "书名右括号\t", "书名右括号　"] {
+            let text = stem + ".txt"
+            let detect: (LanguageRuns.TextPart) -> String? = { $0.kind == .latin ? "en" : "zh" }
+            let parts = LanguageRuns.textParts(text)
+            XCTAssertEqual(parts.map(\.text).joined(), text)
+            XCTAssertTrue(parts.contains { $0.text == "." && $0.kind == .main }, text)
+            let runs = LanguageRuns.split(text, scheme: scheme, detect: detect)
+            XCTAssertEqual(runs, [LanguageRun(stem, .main), LanguageRun(".", .main, endsInSpokenSymbol: true), LanguageRun("txt", .other)], text)
+            for cut in [PieceCut.none, .sentence, .clause] {
+                let plan = ApplePlanner.plan("<speak>" + text + "</speak>", scheme: scheme, rules: RuleBook([]), map: .measured, cutAt: cut, detectLanguage: detect)
+                XCTAssertEqual(plan.pieces.map(\.text), [stem, ".", "txt"], text)
+                XCTAssertEqual(plan.pieceCapMs, [0, 0], text)
+            }
+        }
+    }
+
+    func testVoiceOverExpandedBracketsKeepRawDotInSeparateBackendRequest() {
+        let prefix = "带着铁路到大明  左括号   灵灵吼  右括号   "
+        let ssml = "<speak><prosody pitch=\"+0.0%\" rate=\"219.99998%\" volume=\"+0.0dB\"><lang xml:lang=\"cmn\"><voice name=\"\">" + prefix + ".txt</voice></lang></prosody></speak>"
+        let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: RuleBook([]), map: .measured, cutAt: .sentence)
+        XCTAssertEqual(plan.pieces.map(\.text), [prefix, ".", "txt"])
+        XCTAssertEqual(plan.pieces.map(\.voice), [.main, .main, .other])
+        XCTAssertEqual(plan.pieceCapMs, [0, 0])
+        let backend = SpeechBackendTests.FakeBackend()
+        SystemVoice.configureBackend { backend }
+        defer { SystemVoice.configureBackend(nil) }
+        var settings = BoostSettings()
+        settings.cutAt = .sentence
+        let status = BoostSynthesis.runPieces(ssml: ssml, scheme: scheme, settings: settings, rules: RuleBook([]),
+            main: SystemVoice(), other: SystemVoice(), third: SystemVoice(), isCancelled: { false }) { _ in }
+        XCTAssertEqual(status, .ok)
+        let texts = backend.requests.map { ($0.ssml ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression) }
+        XCTAssertEqual(texts, [prefix, ".", "txt"])
+        XCTAssertEqual(backend.requests.map { $0.voice.id }, [VoiceEntry.tingting.id, VoiceEntry.tingting.id, VoiceEntry.samantha.id])
+    }
+
+    func testClosingBracketBeforeOrdinaryPeriodKeepsSentencePause() {
+        for text in ["说明(补充). Hello", "说明(补充).", "说明(补充)...Hello", "说明(补充) . Hello", "说明(补充)\n.Hello", "说明(补充)….Hello", "说明(补充)。.Hello"] {
+            let runs = LanguageRuns.split(text, scheme: scheme) { $0.kind == .latin ? "en" : "zh" }
+            XCTAssertEqual(runs.map(\.text).joined(), text)
+            XCTAssertFalse(runs.contains { $0.endsInSpokenSymbol }, text)
+        }
+        let plan = ApplePlanner.plan("<speak>说明(补充). Hello</speak>", scheme: scheme, rules: RuleBook([]), map: .measured) { $0.kind == .latin ? "en" : "zh" }
+        XCTAssertEqual(plan.switchCapMs, [240])
+    }
+
     func testSamples() {
         XCTAssertTrue(VoiceSamples.text(for: "ja-JP").contains("こんにちは"))
         XCTAssertTrue(VoiceSamples.text(for: "en-GB").contains("Hello"))

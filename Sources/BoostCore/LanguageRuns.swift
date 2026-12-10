@@ -58,7 +58,24 @@ public enum LanguageRuns {
                 }
             }
         }
-        return result
+        // 文件名的点可能和括号、引号或其他连续符号同属一个 main 片段。
+        // 旁白会把括号展开成名称并在点前插入空格，因此允许点前的水平空白。
+        // 点后必须紧接文字/数字；不跨换行，也不拆连续点（省略号）或句末点。
+        var separated: [TextPart] = []
+        for (i, part) in result.enumerated() {
+            if part.kind == .main, part.text.last == ".", part.text.count > 1,
+               i > 0, i + 1 < result.count,
+               result[i - 1].kind != .main, result[i + 1].kind != .main,
+               filenameSymbolPrefix(part.text.dropLast()) {
+                separated.append(TextPart(text: String(part.text.dropLast()), kind: .main))
+                separated.append(TextPart(text: ".", kind: .main))
+            } else { separated.append(part) }
+        }
+        return separated
+    }
+
+    private static func filenameSymbolPrefix(_ text: Substring) -> Bool {
+        !text.isEmpty && text.allSatisfy { !$0.isNewline && $0 != "." && $0 != "…" && $0 != "。" }
     }
 
     public static func detectedLanguage(_ part: TextPart) -> String? {
@@ -128,8 +145,10 @@ public enum LanguageRuns {
             let role = part.kind == .main || part.kind == .number ? RunVoice.main
                 : scheme.role(forLanguage: languages[i], fallbackLanguage: part.kind == .latin ? "en" : nil)
             // 文件名或单词内部的点要读出，兼容“姜育恒.flac”；普通停顿标点仍附着邻近文字。
+            let afterSymbols = i > 1 && parts[i - 1].kind == .main
+                && filenameSymbolPrefix(parts[i - 1].text[...]) && parts[i - 2].kind != .main
             let dotInWord = part.text == "." && i > 0 && i + 1 < parts.count
-                && parts[i - 1].kind != .main && parts[i + 1].kind != .main
+                && (parts[i - 1].kind != .main || afterSymbols) && parts[i + 1].kind != .main
                 && !(parts[i - 1].kind == .number && parts[i + 1].kind == .number)
             return Piece(text: part.text, voice: role, spoken: speakable(part.text) || dotInWord, endsInSpokenSymbol: dotInWord)
         }
