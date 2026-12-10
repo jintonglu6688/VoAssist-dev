@@ -25,13 +25,6 @@ settings:
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
     VOASSIST_COMPONENT_SUBTYPE: VoAs
-schemes:
-  VoAssistMacInstallerTests:
-    build:
-      targets:
-        VoAssistMacInstallerTests: [test]
-    test:
-      targets: [VoAssistMacInstallerTests]
 targets:
   VoAssist:
     type: application
@@ -206,40 +199,6 @@ targets:
     dependencies:
       - target: VoAssistNativeSpeechService
         embed: true
-  VoAssistMacInstaller:
-    type: application
-    platform: macOS
-    sources:
-      - Mac/Installer
-    scheme:
-      testTargets:
-        - VoAssistMacInstallerTests
-    settings:
-      base:
-        PRODUCT_NAME: 安装旁白助手
-        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.installer
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
-        ENABLE_HARDENED_RUNTIME: YES
-        VOASSIST_INSTALL_PAYLOAD: $(SRCROOT)/build/MacDistribution/VoAssistMac.zip
-    postBuildScripts:
-      - name: 嵌入已公证的旁白助手
-        inputFiles: ["$(VOASSIST_INSTALL_PAYLOAD)"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/VoAssistMac.zip"]
-        script: |
-          set -eu
-          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
-          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-  VoAssistMacInstallerTests:
-    type: bundle.unit-test
-    platform: macOS
-    sources:
-      - Tests/MacInstallerTests
-      - Mac/Installer/InstallAssistant.swift
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.installer.tests
-        GENERATE_INFOPLIST_FILE: YES
   VoAssistSpeechService:
     type: tool
     platform: macOS
