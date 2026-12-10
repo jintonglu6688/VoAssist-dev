@@ -6,6 +6,38 @@ final class LanguageRoutingTests: XCTestCase {
     let korean = VoiceEntry(id: "com.apple.voice.compact.ko-KR.Yuna", name: "Yuna", lang: "ko-KR")
     var scheme: VoiceScheme { VoiceScheme(name: "三语", main: .tingting, secondary: .samantha, third: japanese) }
 
+    func testDetectionCombinesProbabilitiesBeforeChoosingLanguageGroup() {
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.365, "zh-Hant": 0.352, "zh-Hans": 0.283]), "zh")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.424, "zh-Hant": 0.323, "zh-Hans": 0.253]), "zh")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.7, "zh-Hant": 0.2, "zh-Hans": 0.1]), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["en": 0.4, "cmn": 0.25, "yue-HK": 0.2, "zh-Hant": 0.15]), "zh")
+        XCTAssertNil(LanguageRuns.dominantLanguageGroup([:]))
+    }
+
+    func testReportedChineseLabelsUseChineseVoiceInAnyRole() {
+        let chineseSecondary = VoiceScheme(name: "日中英", main: japanese, secondary: .tingting, third: .samantha)
+        let chineseThird = VoiceScheme(name: "英日中", main: .samantha, secondary: japanese, third: .tingting)
+        let session = LanguageRuns.DetectionSession()
+        for text in ["歌手", "歌曲", "歌手：", "歌曲："] {
+            let part = LanguageRuns.TextPart(text: text, kind: .nonLatin)
+            XCTAssertEqual(LanguageRuns.detectedLanguage(part), "zh", text)
+            XCTAssertEqual(session.detect(part), "zh", text)
+            XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .main)])
+            XCTAssertEqual(LanguageRuns.split(text, scheme: chineseSecondary), [LanguageRun(text, .other)])
+            XCTAssertEqual(LanguageRuns.split(text, scheme: chineseThird), [LanguageRun(text, .third)])
+            let plan = ApplePlanner.plan("<speak>\(text)</speak>", scheme: scheme, rules: RuleBook([]), map: .measured)
+            XCTAssertTrue(plan.pieces.contains { $0.text.contains(text.trimmingCharacters(in: .punctuationCharacters)) })
+            XCTAssertTrue(plan.pieces.allSatisfy { $0.voice == .main }, text)
+        }
+    }
+
+    func testJapaneseStillUsesWholeContextAndCanRecognizeKanjiOnlyText() {
+        for text in ["歌手と歌曲", "日本語の歌手", "東京", "音楽"] {
+            XCTAssertEqual(LanguageRuns.detectedLanguage(.init(text: text, kind: .nonLatin)), "ja", text)
+            XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .third)])
+        }
+    }
+
     func testPartsPreserveTextAndDoNotSplitJapaneseKanji() {
         let text = "打开 don't Wi-Fi、今日は晴れです，MP3 @設定"
         let parts = LanguageRuns.textParts(text)

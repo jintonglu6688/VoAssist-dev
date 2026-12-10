@@ -82,8 +82,27 @@ public enum LanguageRuns {
         switch part.kind {
         case .main, .number: return nil
         case .latin, .nonLatin:
-            return NLLanguageRecognizer.dominantLanguage(for: part.text).map { languageGroup($0.rawValue) }
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(part.text)
+            return detectedGroup(using: recognizer)
         }
+    }
+
+    /// 先合并同一语言大类的候选概率，再选择语言，避免简繁中文拆票后输给日语。
+    static func dominantLanguageGroup(_ hypotheses: [String: Double]) -> String? {
+        var groups: [String: Double] = [:]
+        for (language, probability) in hypotheses where probability.isFinite && probability > 0 {
+            groups[languageGroup(language), default: 0] += probability
+        }
+        return groups.max {
+            $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value
+        }?.key
+    }
+
+    private static func detectedGroup(using recognizer: NLLanguageRecognizer) -> String? {
+        // 获取完整候选集合，不能只取最高一项或先按方案支持的语言过滤。
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 100)
+        return dominantLanguageGroup(Dictionary(uniqueKeysWithValues: hypotheses.map { ($0.key.rawValue, $0.value) }))
     }
 
     /// 每个请求独享：复用模型，但每次清空上下文；缓存只保留本次请求的精确输入。
@@ -103,7 +122,7 @@ public enum LanguageRuns {
             } else {
                 recognizer.reset()
                 recognizer.processString(part.text)
-                result = recognizer.dominantLanguage.map { LanguageRuns.languageGroup($0.rawValue) }
+                result = LanguageRuns.detectedGroup(using: recognizer)
             }
             // 超长或大量不同文本不无限占内存；也缓存“无法识别”，不缓存语音角色。
             if cache.count < 256 && part.text.utf8.count <= 4096 {
