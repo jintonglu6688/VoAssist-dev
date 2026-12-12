@@ -15,6 +15,9 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     public var thirdGainDB: Double?
     /// Playback multiplier on top of VoiceOver's rate, applied by Sonic.
     public var boost = 1.0
+    public static let defaultChineseThreshold = 20
+    public var chineseThresholdPercent = VoiceScheme.defaultChineseThreshold
+    public var effectiveChineseThresholdPercent: Int { min(50, max(0, chineseThresholdPercent)) }
     /// 本方案无标点换声音的衔接时间，播放时长 0–100 ms，不随语速缩短；旧方案默认 30 ms。
     public var switchPauseMs = 30
     public var effectiveSwitchPauseMs: Int { min(100, max(0, switchPauseMs)) }
@@ -47,7 +50,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         self.third = third
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, main, secondary, third, thirdBoost, thirdRate, thirdGainDB, boost, secondaryBoost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers, switchPauseMs }
+    enum CodingKeys: String, CodingKey { case id, name, main, secondary, third, thirdBoost, thirdRate, thirdGainDB, boost, secondaryBoost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers, switchPauseMs, chineseThresholdPercent }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,6 +63,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         thirdRate = try c.decodeIfPresent(Double.self, forKey: .thirdRate) ?? 1
         thirdGainDB = try c.decodeIfPresent(Double.self, forKey: .thirdGainDB)
         boost = try c.decodeIfPresent(Double.self, forKey: .boost) ?? 1
+        chineseThresholdPercent = min(50, max(0, (try? c.decode(Int.self, forKey: .chineseThresholdPercent)) ?? Self.defaultChineseThreshold))
         switchPauseMs = min(100, max(0, (try? c.decodeIfPresent(Int.self, forKey: .switchPauseMs)) ?? 30))
         secondaryBoost = try c.decodeIfPresent(Double.self, forKey: .secondaryBoost)
         secondaryRate = try c.decodeIfPresent(Double.self, forKey: .secondaryRate) ?? 1
@@ -173,6 +177,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     public func clamped() -> VoiceScheme {
         var s = self
         s.switchPauseMs = effectiveSwitchPauseMs
+        s.chineseThresholdPercent = effectiveChineseThresholdPercent
         s.boost = min(max(boost, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound)
         s.secondaryBoost = secondaryBoost.map { min(max($0, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound) }
         s.secondaryRate = min(max(secondaryRate, VoiceScheme.secondaryRateRange.lowerBound), VoiceScheme.secondaryRateRange.upperBound)

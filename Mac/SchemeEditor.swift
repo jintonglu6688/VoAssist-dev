@@ -82,6 +82,9 @@ struct SchemeEditor: View {
                 }))
                 .disabled(draft.secondary == nil && draft.third == nil)
                 if draft.secondary != nil || draft.third != nil {
+                    if draft.role(forLanguage: "zh") != draft.role(forLanguage: "ja") {
+                        ChinesePreferenceSlider(percent: $draft.chineseThresholdPercent)
+                    }
                     Toggle(L10n.text("附加声音音量平衡"), isOn: $draft.balanceVolume)
                 }
                 Picker(L10n.text("数字读法"), selection: $draft.numbers) {
@@ -283,6 +286,29 @@ struct SchemeEditor: View {
                 draft.secondary = voices.first { $0.id == draft.secondary?.id } ?? voices.first { LanguageRuns.languageGroup($0.lang) != LanguageRuns.languageGroup(draft.main.lang) }
             }
             loading = false
+        }
+    }
+}
+
+private struct ChinesePreferenceSlider: View {
+    @Binding var percent: Int
+
+    var body: some View {
+        let title = L10n.text("东亚字符优先使用中文概率")
+        let hint = L10n.text("纯汉字的前两种候选语言为中文和日语时，中文概率超过设定值就优先中文。默认 20%，调低更偏向中文，调到 50% 关闭优先。")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).accessibilityHidden(true)
+                Spacer()
+                Text(verbatim: "\(percent)%").monospacedDigit().accessibilityHidden(true)
+            }
+            Slider(value: Binding(get: { Double(percent) }, set: { percent = Int($0.rounded()) }),
+                   in: 0...50, step: 1) { Text(title) }
+                .labelsHidden()
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(verbatim: "\(percent)%"))
+                .accessibilityHint(Text(hint))
+            Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

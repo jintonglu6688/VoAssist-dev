@@ -163,7 +163,7 @@ public enum ApplePlanner {
         #if os(macOS)
         let ssml = joinMarkedDecimals(ssml, scheme: scheme)
         #endif
-        let detector = LanguageRuns.DetectionSession(compute: detectLanguage)
+        let detector = LanguageRuns.DetectionSession(threshold: scheme.effectiveChineseThresholdPercent, compute: detectLanguage)
         let ns = ssml as NSString
         let re = try! NSRegularExpression(pattern: "<[^>]*>|[^<]+")
         var out = ""

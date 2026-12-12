@@ -26,6 +26,24 @@ final class LanguageRoutingTests: XCTestCase {
         }
     }
 
+    func testSpacedKanaInWindowTitleDoesNotChangeNearbyChinese() {
+        for title in ["哔哩哔哩 (゜-゜)つロ 干杯~-bilibili（当前）",
+                      "哔哩哔哩   左括号   ゜-゜  右括号   つロ 干杯  波浪号   -bilibili"] {
+            let runs = LanguageRuns.split(title, scheme: scheme)
+            XCTAssertEqual(runs.map(\.text).joined(), title)
+            XCTAssertEqual(runs.filter { $0.voice == .third }.map(\.text), ["つロ "])
+            XCTAssertEqual(runs.filter { $0.voice == .other }.map(\.text), ["bilibili"])
+            let plan = ApplePlanner.plan("<speak>\(title)</speak>", scheme: scheme, rules: RuleBook([]), map: .measured)
+            XCTAssertEqual(plan.pieces.filter { $0.voice == .third }.map(\.text), ["つロ "])
+            XCTAssertTrue(plan.pieces.contains { $0.voice == .main && $0.text.contains("干杯") })
+        }
+        for text in ["東京に行きます", "東京、こんにちは", "東京 今日は晴れです"] {
+            var inputs: [String] = []
+            _ = LanguageRuns.split(text, scheme: scheme) { inputs.append($0.text); return "ja" }
+            XCTAssertEqual(inputs, [text])
+        }
+    }
+
     func testVoiceOverBracketedReviewTitleKeepsChineseBeforeProductName() {
         let title = "【送测】高性价比新选择？Fosi SP400无源音箱开箱  加号   评测"
         let ssml = #"<speak><prosody pitch="+0.0%" rate="219.99998%" volume="+0.0dB"><lang xml:lang="cmn"><voice name=""><break time="60.0ms"/>\#(title)</voice><voice name=""><break time="60.0ms"/>链接</voice><voice name=""><break time="60.0ms"/>标题级别3</voice></lang></prosody></speak>"#
@@ -63,23 +81,41 @@ final class LanguageRoutingTests: XCTestCase {
         }
     }
 
-    func testHanPreferenceRequiresStrongChineseCandidateAndSmallGap() {
-        let close = ["ja": 0.58, "zh-Hans": 0.21, "zh-Hant": 0.21]
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送"), "zh")
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送る"), "ja")
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送A"), "ja")
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.51, "zh": 0.40, "ko": 0.09], text: "送"), "ja")
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.51, "zh": 0.39, "ko": 0.10], text: "送"), "ja")
-        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.60, "zh": 0.40], text: "送"), "ja")
+    func testChineseThresholdIsAppliedPerSchemeAcrossPlanningPaths() throws {
+        var custom = scheme
+        for (percent, expected): (Int, RunVoice) in [(20, .main), (40, .third), (50, .third), (0, .main)] {
+            custom.chineseThresholdPercent = percent
+            XCTAssertEqual(custom.runs("星号", rules: RuleBook([])), [LanguageRun("星号", expected)])
+            let plan = ApplePlanner.plan("<speak>星号</speak>", scheme: custom, rules: RuleBook([]), map: .measured)
+            XCTAssertEqual(plan.segments, [expected])
+            XCTAssertEqual(LanguageRuns.split("送る", scheme: custom), [LanguageRun("送る", .third)])
+        }
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(custom)) as? [String: Any])
+        for (value, expected): (Any?, Int) in [(nil, 20), ("bad", 20), (-1, 0), (51, 50)] {
+            json["chineseThresholdPercent"] = value
+            let restored = try JSONDecoder().decode(VoiceScheme.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertEqual(restored.chineseThresholdPercent, expected)
+        }
+    }
+
+    func testHanPreferenceRequiresChineseInTopTwoAboveTwentyPercent() {
+        let candidates = ["ja": 0.79, "zh-Hans": 0.11, "zh-Hant": 0.10]
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(candidates, text: "号"), "zh")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(candidates, text: "送る"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(candidates, text: "送A"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.80, "zh": 0.20], text: "号"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.81, "zh": 0.19], text: "号"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.50, "ko": 0.29, "zh": 0.21], text: "号"), "ja")
         XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ko": 0.54, "zh": 0.46], text: "送"), "ko")
     }
 
     func testAmbiguousHanWordsAndVoiceOverPromptUseChinese() {
         let session = LanguageRuns.DetectionSession()
-        for text in ["送", "波浪号", "歌曲名称"] {
+        for text in ["号", "星号", "星号 星号", "送", "波浪号", "歌曲名称"] {
             let part = LanguageRuns.TextPart(text: text, kind: .nonLatin)
             XCTAssertEqual(LanguageRuns.detectedLanguage(part), "zh", text)
             XCTAssertEqual(session.detect(part), "zh", text)
+            XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .main)])
         }
         for text in ["0331:  波浪号   $ ", "1029   波浪号    % "] {
             XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .main)])

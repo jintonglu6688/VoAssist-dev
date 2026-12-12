@@ -555,12 +555,16 @@ final class SharedFileTests: XCTestCase {
         _ = try VoiceScheme.store(second)
         var edited = first
         edited.switchPauseMs = 75
+        edited.chineseThresholdPercent = 35
         _ = try VoiceScheme.store(edited, replacing: first)
         let loaded = try XCTUnwrap(VoiceScheme.loadIfOpen())
         XCTAssertEqual(loaded.first { $0.id == first.id }?.switchPauseMs, 75)
         XCTAssertEqual(loaded.first { $0.id == second.id }?.switchPauseMs, 30)
+        XCTAssertEqual(loaded.first { $0.id == first.id }?.chineseThresholdPercent, 35)
+        XCTAssertEqual(loaded.first { $0.id == second.id }?.chineseThresholdPercent, 20)
         let shared = try XCTUnwrap(ShareBundle.parse(ShareBundle(schemes: [edited, second], rules: nil).text()))
         XCTAssertEqual(shared.schemes?.map(\.switchPauseMs), [75, 30])
+        XCTAssertEqual(shared.schemes?.map(\.chineseThresholdPercent), [35, 20])
     }
 
     func testCalibrationDuringEditingAndRestoringADeletedDefault() throws {
