@@ -18,8 +18,9 @@ settings:
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Sources/CSonic/include
     HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/CSonic/include
     MARKETING_VERSION: "1.0.0"
+    MARKETING_VERSION[sdk=macosx*]: "1.1.0"
     CURRENT_PROJECT_VERSION: "31"
-    CURRENT_PROJECT_VERSION[sdk=macosx*]: "40"
+    CURRENT_PROJECT_VERSION[sdk=macosx*]: "56"
     DEVELOPMENT_TEAM: H9V8GVBZSS
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY[sdk=iphone*]: "1,2"
@@ -119,6 +120,10 @@ targets:
     productName: 旁白助手
     sources:
       - Mac/VoAssistMacApp.swift
+      - Mac/ServiceManager.swift
+      - Mac/VoiceSampler.swift
+      - Mac/Shared
+      - Mac/SpeechService/SpeechRendering.swift
       - Mac/SchemeEditor.swift
       - App/Languages.swift
       - App/ShareFormat.swift
@@ -126,6 +131,8 @@ targets:
       - Mac/DraftPreview.swift
       - Mac/ReadingRulesView.swift
       - Mac/MacHelpView.swift
+      - path: Mac/Localization
+        buildPhase: resources
       - App/ExtensionProbe.swift
       - Sources/BoostCore
       - Sources/CSonic/sonic.c
@@ -134,6 +141,8 @@ targets:
     info:
       path: Mac/Info.plist
       properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDocumentTypes: *voiceDocuments
         UTExportedTypeDeclarations: *voiceFileTypes
     settings:
@@ -145,11 +154,30 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 旁白助手
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
-        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
-        ENABLE_APP_SANDBOX: YES
+        # SMAppService 不允许沙盒宿主注册非沙盒服务；语音 appex 仍单独启用沙盒。
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMacApp.entitlements
+        ENABLE_APP_SANDBOX: NO
     dependencies:
       - target: VoAssistMacVoice
         embed: true
+      - target: VoAssistSpeechService
+        embed: false
+    postBuildScripts:
+      - name: 嵌入独立语音服务和常驻脚本
+        inputFiles:
+          - "$(BUILT_PRODUCTS_DIR)/VoAssistSpeechService"
+          - "$(SRCROOT)/Mac/SpeechService/Resources/TTSService.swift"
+          - "$(SRCROOT)/Mac/SpeechService/com.zdyi.voassist.mac.voice.speech.plist"
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/VoAssistSpeech/VoAssistSpeechService"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/VoAssistSpeech/TTSService.swift"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/com.zdyi.voassist.mac.voice.speech.plist"
+        script: |
+          set -eu
+          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")" "$(dirname "$SCRIPT_OUTPUT_FILE_2")"
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          cp "$SCRIPT_INPUT_FILE_1" "$SCRIPT_OUTPUT_FILE_1"
+          cp "$SCRIPT_INPUT_FILE_2" "$SCRIPT_OUTPUT_FILE_2"
   VoAssistMacVoice:
     type: app-extension
     platform: macOS
@@ -157,6 +185,7 @@ targets:
       - Extension/BoostAudioUnit.swift
       - Mac/SpeechService/SpeechRendering.swift
       - Mac/MacSpeechClient.swift
+      - Mac/Shared
       - Sources/BoostCore
       - Sources/CSonic/sonic.c
     settings:
@@ -168,61 +197,84 @@ targets:
         VOASSIST_COMPONENT_SUBTYPE: VoMc
         SKIP_INSTALL: YES
     dependencies:
-      - target: VoAssistSpeechService
+      - target: VoAssistNativeSpeechService
         embed: true
+  VoAssistSpeechService:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Mac/SpeechService
+        excludes: [Info.plist, Resources, "*.entitlements", "*.plist"]
+      - Mac/Shared
+      - Extension/SynthWorker.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.speech
+        CODE_SIGN_ENTITLEMENTS: Mac/SpeechService/VoAssistSpeechService.entitlements
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+  VoAssistNativeSpeechService:
+    type: xpc-service
+    platform: macOS
+    sources:
+      - path: Mac/SpeechService
+        excludes: [Info.plist, Resources, "*.entitlements", "*.plist"]
+      - Mac/Shared
+      - Extension/SynthWorker.swift
+      - Sources/BoostCore
+      - Sources/CSonic/sonic.c
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.native
+        INFOPLIST_FILE: Mac/SpeechService/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
+        ENABLE_APP_SANDBOX: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) NATIVE_SPEECH_SERVICE
+        SKIP_INSTALL: YES
+
   VoAssistMacInstaller:
     type: application
     platform: macOS
+    productName: 安装旁白助手
     sources:
-      - Mac/Installer
-    scheme:
-      testTargets:
-        - VoAssistMacInstallerTests
+      - path: Mac/Installer
+        excludes: [Localization]
+      - path: Mac/Installer/Localization
+        buildPhase: resources
+      - Sources/BoostCore/Localization.swift
+    dependencies:
+      - target: VoAssistMac
+        embed: false
     settings:
       base:
         PRODUCT_NAME: 安装旁白助手
+        PRODUCT_MODULE_NAME: VoAssistMacInstaller
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.installer
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         ENABLE_HARDENED_RUNTIME: YES
-        VOASSIST_INSTALL_PAYLOAD: $(SRCROOT)/build/MacDistribution/VoAssistMac.zip
     postBuildScripts:
-      - name: 嵌入已公证的旁白助手
-        inputFiles: ["$(VOASSIST_INSTALL_PAYLOAD)"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/VoAssistMac.zip"]
+      - name: 嵌入完整助手应用
         script: |
           set -eu
-          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
-          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          destination="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Resources/旁白助手.app"
+          if [ -d "$destination" ]; then /bin/rm -rf "$destination"; fi
+          /usr/bin/ditto "$BUILT_PRODUCTS_DIR/旁白助手.app" "$destination"
+        basedOnDependencyAnalysis: false
   VoAssistMacInstallerTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - Tests/MacInstallerTests
       - Mac/Installer/InstallAssistant.swift
+      - Mac/Installer/InstallationRuntime.swift
+      - Sources/BoostCore/Localization.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.installer.tests
         GENERATE_INFOPLIST_FILE: YES
-  VoAssistSpeechService:
-    type: xpc-service
-    platform: macOS
-    sources:
-      - path: Mac/SpeechService
-        excludes: [Info.plist]
-      - Extension/SynthWorker.swift
-      - Sources/BoostCore
-      - Sources/CSonic/sonic.c
-    info:
-      path: Mac/SpeechService/Info.plist
-      properties:
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        XPCService:
-          ServiceType: Application
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zdyi.voassist.mac.voice.speech
-        CODE_SIGN_ENTITLEMENTS: Mac/VoAssistMac.entitlements
-        ENABLE_APP_SANDBOX: YES
-        SKIP_INSTALL: YES
+    scheme:
+      testTargets: [VoAssistMacInstallerTests]

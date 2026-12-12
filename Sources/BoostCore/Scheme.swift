@@ -1,17 +1,23 @@
 import Foundation
 
-/// A voice scheme: what the system lists as one of our voices. The user defines it in the app: a main Apple voice, an
-/// optional secondary one for the other language, how much faster than VoiceOver's own rate, and so on.
+/// 系统中的一个语音方案。macOS 支持主语音及两个可选附加语音，按语言大类匹配。
 public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     /// Stable: VoiceOver remembers the voice by it, so renaming or re-tuning a scheme keeps it selected.
     public var id = UUID()
     /// Shown as is in the system's voice list (under our app's group).
     public var name: String
     public var main: VoiceEntry
-    /// Reads the other language: English inside a Chinese main voice's text, Chinese inside any other. nil = none.
+    /// 可选副语音；macOS 按声音实际语言匹配。
     public var secondary: VoiceEntry?
+    public var third: VoiceEntry?
+    public var thirdBoost: Double?
+    public var thirdRate = 1.0
+    public var thirdGainDB: Double?
     /// Playback multiplier on top of VoiceOver's rate, applied by Sonic.
     public var boost = 1.0
+    /// 本方案无标点换声音的衔接时间，播放时长 0–100 ms，不随语速缩短；旧方案默认 30 ms。
+    public var switchPauseMs = 30
+    public var effectiveSwitchPauseMs: Int { min(100, max(0, switchPauseMs)) }
     /// Independent playback multiplier of the Mac secondary voice. Older schemes used `boost` for both voices.
     public var secondaryBoost: Double?
     /// The secondary voice's speed relative to the main one, 0.5...2.
@@ -33,14 +39,15 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     public static let secondaryRateRange = 0.5...2.0
     public static let maxBalanceDB = 12.0
 
-    public init(id: UUID = UUID(), name: String, main: VoiceEntry, secondary: VoiceEntry?) {
+    public init(id: UUID = UUID(), name: String, main: VoiceEntry, secondary: VoiceEntry?, third: VoiceEntry? = nil) {
         self.id = id
         self.name = name
         self.main = main
         self.secondary = secondary
+        self.third = third
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, main, secondary, boost, secondaryBoost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers }
+    enum CodingKeys: String, CodingKey { case id, name, main, secondary, third, thirdBoost, thirdRate, thirdGainDB, boost, secondaryBoost, secondaryRate, balanceVolume, secondaryGainDB, useRules, numbers, switchPauseMs }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,7 +55,12 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         main = try c.decode(VoiceEntry.self, forKey: .main)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? main.name
         secondary = try c.decodeIfPresent(VoiceEntry.self, forKey: .secondary)
+        third = try c.decodeIfPresent(VoiceEntry.self, forKey: .third)
+        thirdBoost = try c.decodeIfPresent(Double.self, forKey: .thirdBoost)
+        thirdRate = try c.decodeIfPresent(Double.self, forKey: .thirdRate) ?? 1
+        thirdGainDB = try c.decodeIfPresent(Double.self, forKey: .thirdGainDB)
         boost = try c.decodeIfPresent(Double.self, forKey: .boost) ?? 1
+        switchPauseMs = min(100, max(0, (try? c.decodeIfPresent(Int.self, forKey: .switchPauseMs)) ?? 30))
         secondaryBoost = try c.decodeIfPresent(Double.self, forKey: .secondaryBoost)
         secondaryRate = try c.decodeIfPresent(Double.self, forKey: .secondaryRate) ?? 1
         balanceVolume = try c.decodeIfPresent(Bool.self, forKey: .balanceVolume) ?? true
@@ -56,6 +68,76 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         useRules = try c.decodeIfPresent(Bool.self, forKey: .useRules) ?? true
         // a reading a later version added is not a broken scheme
         numbers = (try? c.decodeIfPresent(String.self, forKey: .numbers)).flatMap(NumberReading.init(rawValue:)) ?? .system
+    }
+
+    public func entry(for role: RunVoice) -> VoiceEntry? {
+        switch role { case .main: return main; case .other: return secondary; case .third: return third }
+    }
+
+    public func role(forLanguage language: String?, fallbackLanguage: String? = nil) -> RunVoice {
+        func match(_ language: String?) -> RunVoice? {
+            guard let language else { return nil }
+            return RunVoice.allCases.first { role in
+                entry(for: role).map { LanguageRuns.languageGroup($0.lang) == LanguageRuns.languageGroup(language) } ?? false
+            }
+        }
+        return match(language) ?? match(fallbackLanguage) ?? .main
+    }
+
+    /// 按主语音、副语音 1、副语音 2 的顺序保留每种语言的首个语音。
+    public var duplicateVoiceRoles: [RunVoice] {
+        var used = Set<String>()
+        return RunVoice.allCases.filter { role in
+            guard let voice = entry(for: role) else { return false }
+            return !used.insert(LanguageRuns.languageGroup(voice.lang)).inserted
+        }
+    }
+
+    public var hasDuplicateLanguages: Bool { !duplicateVoiceRoles.isEmpty }
+
+    #if os(macOS)
+    /// 选择新主声音时先查询冲突，确认前不改动草稿或实时试用。
+    public func mainVoiceConflicts(with voice: VoiceEntry) -> [RunVoice] {
+        let language = LanguageRuns.languageGroup(voice.lang)
+        return [RunVoice.other, .third].filter { role in
+            entry(for: role).map { LanguageRuns.languageGroup($0.lang) == language } ?? false
+        }
+    }
+
+    /// 只在用户确认后替换主声音；保留其他语言和方案参数，重新测量音量平衡。
+    public func replacingMain(with voice: VoiceEntry) -> VoiceScheme {
+        guard voice != main else { return self }
+        var updated = self
+        updated.main = voice
+        for role in mainVoiceConflicts(with: voice) {
+            if role == .other { updated.secondary = nil }
+            if role == .third { updated.third = nil }
+        }
+        updated.secondaryGainDB = nil
+        updated.thirdGainDB = nil
+        return updated
+    }
+    #endif
+
+    public func relativeRate(for role: RunVoice) -> Double {
+        role == .other ? secondaryRate : role == .third ? thirdRate : 1
+    }
+
+    public func gain(for role: RunVoice) -> Float {
+        guard role != .main, balanceVolume, let db = role == .other ? secondaryGainDB : thirdGainDB else { return 1 }
+        return Float(pow(10, min(max(db, -Self.maxBalanceDB), Self.maxBalanceDB) / 20))
+    }
+
+    public func runs(_ text: String, rules: RuleBook, detect: ((LanguageRuns.TextPart) -> String?)? = nil) -> [LanguageRun] {
+        #if os(macOS)
+        // 先分配数字，再转换读法，防止转成英文单词的数字被分给副声音。
+        let corrected = useRules ? rules.apply(text) : text
+        return LanguageRuns.split(corrected, scheme: self, detect: detect).map {
+            LanguageRun(Numbers.read($0.text, numbers, language: main.lang), $0.voice, endsInSpokenSymbol: $0.endsInSpokenSymbol)
+        }
+        #else
+        return LanguageRuns.split(prepared(text, rules: rules), scheme: self)
+        #endif
     }
 
     /// The language list the scheme appears in.
@@ -90,11 +172,20 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     /// Values from a file or an older version brought into range.
     public func clamped() -> VoiceScheme {
         var s = self
+        s.switchPauseMs = effectiveSwitchPauseMs
         s.boost = min(max(boost, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound)
         s.secondaryBoost = secondaryBoost.map { min(max($0, VoiceScheme.boostRange.lowerBound), VoiceScheme.boostRange.upperBound) }
         s.secondaryRate = min(max(secondaryRate, VoiceScheme.secondaryRateRange.lowerBound), VoiceScheme.secondaryRateRange.upperBound)
         // only Apple's own voices, for the secondary one too (a provider voice, ours above all, would call back into one)
         if let o = s.secondary, !VoiceEntry.isWrappable(o.id) { s.secondary = nil }
+        s.thirdBoost = thirdBoost.map { min(max($0, Self.boostRange.lowerBound), Self.boostRange.upperBound) }
+        s.thirdRate = min(max(thirdRate, Self.secondaryRateRange.lowerBound), Self.secondaryRateRange.upperBound)
+        if let t = s.third, !VoiceEntry.isWrappable(t.id) { s.third = nil }
+        #if os(macOS)
+        var used = Set([LanguageRuns.languageGroup(s.main.lang)])
+        if let v = s.secondary, !used.insert(LanguageRuns.languageGroup(v.lang)).inserted { s.secondary = nil }
+        if let v = s.third, !used.insert(LanguageRuns.languageGroup(v.lang)).inserted { s.third = nil }
+        #endif
         return s
     }
 
@@ -152,15 +243,22 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         case unreadable = "无法读取共享方案，请重试。"
         case changed = "方案已变更，请关闭编辑窗口并重新打开。"
         case emptyName = "请输入方案名称。"
+        case missingMainVoice = "请选择主语音。"
+        case duplicateLanguage = "同一方案不能包含重复语言的声音（简繁中文和粤语视为同一种语言）。"
         case duplicateName = "已有同名方案，请换一个名称。"
         case writeFailed = "方案保存失败，请检查共享方案是否可写。"
-        var errorDescription: String? { rawValue }
+        var errorDescription: String? { L10n.lookup(rawValue) }
     }
 
     /// Edit against the version shown in the window and preserve every other scheme in the shared file.
     static func store(_ draft: VoiceScheme, replacing original: VoiceScheme? = nil) throws -> [VoiceScheme] {
         try changeList { list in
             var scheme = draft
+            guard VoiceEntry.isWrappable(scheme.main.id),
+                  !scheme.main.lang.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw EditError.missingMainVoice
+            }
+            guard !scheme.hasDuplicateLanguages else { throw EditError.duplicateLanguage }
             scheme.name = scheme.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !scheme.name.isEmpty else { throw EditError.emptyName }
             guard !list.contains(where: { $0.id != original?.id && $0.name == scheme.name }) else { throw EditError.duplicateName }
@@ -168,6 +266,9 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
                 guard let index = list.firstIndex(where: { $0.matchesEditor(original) }), scheme.id == original.id else { throw EditError.changed }
                 if scheme.main == original.main, scheme.secondary == original.secondary, scheme.secondaryGainDB == nil {
                     scheme.secondaryGainDB = list[index].secondaryGainDB
+                }
+                if scheme.main == original.main, scheme.third == original.third, scheme.thirdGainDB == nil {
+                    scheme.thirdGainDB = list[index].thirdGainDB
                 }
                 list[index] = scheme
             } else {
@@ -188,6 +289,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     private func matchesEditor(_ original: VoiceScheme) -> Bool {
         var copy = self
         copy.secondaryGainDB = original.secondaryGainDB
+        copy.thirdGainDB = original.thirdGainDB
         return copy == original
     }
 
@@ -220,7 +322,7 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
     }
 
     func boost(for voice: RunVoice) -> Double {
-        voice == .other ? (secondaryBoost ?? boost) : boost
+        voice == .other ? (secondaryBoost ?? boost) : voice == .third ? (thirdBoost ?? boost) : boost
     }
 
     static func saveBoost(_ value: Double, for id: UUID, voice: RunVoice = .main) -> Bool {
@@ -229,10 +331,14 @@ public struct VoiceScheme: Codable, Identifiable, Equatable, Hashable {
         switch voice {
         case .main:
             if list[i].secondary != nil { list[i].secondaryBoost = list[i].boost(for: .other) }
+            if list[i].third != nil { list[i].thirdBoost = list[i].boost(for: .third) }
             list[i].boost = value
         case .other:
             guard list[i].secondary != nil else { return false }
             list[i].secondaryBoost = value
+        case .third:
+            guard list[i].third != nil else { return false }
+            list[i].thirdBoost = value
         }
         return save(list)
     }

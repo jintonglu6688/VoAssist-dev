@@ -1,45 +1,142 @@
 import XCTest
+import Darwin
 
 final class InstallTests: XCTestCase {
-    func testInstallPreservesExistingBundleAndRejectsBrokenPayload() throws {
-        let files = FileManager.default
-        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? files.removeItem(at: root) }
-        let app = root.appendingPathComponent("旁白助手.app", isDirectory: true)
-        let contents = app.appendingPathComponent("Contents", isDirectory: true)
-        try files.createDirectory(at: contents, withIntermediateDirectories: true)
-        let info = ["CFBundleIdentifier": "com.zdyi.voassist.mac", "CFBundlePackageType": "APPL"]
-        try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
-        let applications = root.appendingPathComponent("Applications", isDirectory: true)
-        try files.createDirectory(at: applications, withIntermediateDirectories: false)
-        let archive = root.appendingPathComponent("payload.zip")
-        let zip = Process()
-        zip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        zip.arguments = ["-c", "-k", "--keepParent", app.path, archive.path]
-        try zip.run()
-        zip.waitUntilExit()
-        XCTAssertEqual(zip.terminationStatus, 0)
-
-        let installed = try installAssistant(archive, in: applications)
-        XCTAssertEqual(installed.lastPathComponent, "旁白助手.app")
-        let marker = installed.appendingPathComponent("existing")
-        try Data([42]).write(to: marker)
-        XCTAssertThrowsError(try installAssistant(archive, in: applications)) { error in
-            XCTAssertEqual((error as NSError).code, NSFileWriteFileExistsError)
+    var root: URL!
+    var payload: URL!
+    var apps: URL!
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        apps = root.appendingPathComponent("Applications")
+        payload = root.appendingPathComponent("Payload.app")
+        try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+        try makeApp(payload, version: "new")
+    }
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+    func makeApp(_ url: URL, version: String) throws {
+        for file in AssistantInstallation.requiredFiles {
+            let path = url.appendingPathComponent(file)
+            try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(version.utf8).write(to: path)
         }
-        XCTAssertEqual(try Data(contentsOf: marker), Data([42]))
-
-        let legacy = applications.appendingPathComponent("VoAssistMac.app", isDirectory: true)
-        try files.moveItem(at: installed, to: legacy)
-        XCTAssertThrowsError(try installAssistant(archive, in: applications)) { error in
-            XCTAssertEqual((error as NSError).code, NSFileWriteFileExistsError)
-            XCTAssertTrue(error.localizedDescription.contains("VoAssistMac.app"))
+        let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.zdyi.voassist.mac"], format: .xml, options: 0)
+        try info.write(to: url.appendingPathComponent("Contents/Info.plist"))
+    }
+    func version(_ url: URL) throws -> String {
+        try String(contentsOf: url.appendingPathComponent(AssistantInstallation.requiredFiles[0]), encoding: .utf8)
+    }
+    var target: URL { apps.appendingPathComponent(AssistantInstallation.appName) }
+    func testFirstInstallValidatesBeforeStopping() throws {
+        var events: [String] = []
+        let installed = try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in events.append("verify") }, stop: { _ in events.append("stop") }, status: { _ in })
+        XCTAssertEqual(events, ["verify", "verify", "stop", "verify"])
+        XCTAssertEqual(try version(installed), "new")
+    }
+    func testUpdatePreservesConfigurationAndRemovesTemporaryOldApp() throws {
+        try makeApp(target, version: "old")
+        let settings = root.appendingPathComponent("schemes.json")
+        try Data("user settings".utf8).write(to: settings)
+        _ = try AssistantInstallation.install(payload: payload, applications: apps, verify: { _ in }, stop: { _ in }, status: { _ in })
+        XCTAssertEqual(try version(target), "new")
+        XCTAssertEqual(try String(contentsOf: settings), "user settings")
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: apps.path)), [AssistantInstallation.appName, ".voassist-install.lock"])
+    }
+    func testIncompletePayloadNeverStopsServices() throws {
+        try FileManager.default.removeItem(at: payload.appendingPathComponent(AssistantInstallation.requiredFiles[4]))
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in }, stop: { _ in XCTFail("Must not stop") }, status: { _ in }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.path))
+    }
+    func testSignatureFailureNeverStopsServices() {
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in throw InstallFailure("invalid signature") }, stop: { _ in XCTFail("Must not stop") }, status: { _ in }))
+    }
+    func testStopFailureKeepsOldApp() throws {
+        try makeApp(target, version: "old")
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in }, stop: { _ in throw InstallFailure("still running") }, status: { _ in }))
+        XCTAssertEqual(try version(target), "old")
+    }
+    func testFinalVerificationFailureRollsBack() throws {
+        try makeApp(target, version: "old")
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { url in if try url == self.target && self.version(url) == "new" { throw InstallFailure("damaged") } },
+            stop: { _ in }, status: { _ in }))
+        XCTAssertEqual(try version(target), "old")
+    }
+    func testFailedRollbackRetainsRecoveryDirectory() throws {
+        try makeApp(target, version: "old")
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { url in
+                if try url == self.target && self.version(url) == "new" {
+                    try FileManager.default.removeItem(at: url)
+                    throw InstallFailure("External removal prevents rollback")
+                }
+            }, stop: { _ in }, status: { _ in }))
+        let staging = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix(".voassist-install-") })
+        XCTAssertEqual(try version(staging.appendingPathComponent(AssistantInstallation.appName)), "old")
+    }
+    func testRejectsSymlinkWithoutTouchingDestination() throws {
+        try FileManager.default.createSymbolicLink(at: target, withDestinationURL: payload)
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in }, stop: { _ in XCTFail("Must not stop") }, status: { _ in }))
+        XCTAssertEqual(try version(payload), "new")
+    }
+    func testConcurrentInstallRejectedBeforeStopping() throws {
+        let fd = open(apps.appendingPathComponent(".voassist-install.lock").path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { flock(fd, LOCK_UN); close(fd) }
+        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in XCTFail("Must not validate") }, stop: { _ in XCTFail("Must not stop") }, status: { _ in }))
+    }
+    func testProcessSelectionExcludesOtherUsersAndUnrelatedApps() {
+        let service = target.appendingPathComponent(AssistantInstallation.requiredFiles[3]).path
+        let app = target.appendingPathComponent(AssistantInstallation.requiredFiles[0]).path
+        let processes = [
+            InstallerProcess(pid: 1, parent: 0, uid: 501, executable: service),
+            InstallerProcess(pid: 2, parent: 1, uid: 501, executable: "/usr/bin/swift-frontend"),
+            InstallerProcess(pid: 3, parent: 0, uid: 502, executable: service),
+            InstallerProcess(pid: 4, parent: 0, uid: 501, executable: service + "-other"),
+            InstallerProcess(pid: 5, parent: 0, uid: 501, executable: app),
+            InstallerProcess(pid: 6, parent: 5, uid: 501, executable: "/usr/bin/swift"),
+            InstallerProcess(pid: 7, parent: 1, uid: 502, executable: "/usr/bin/swift"),
+            InstallerProcess(pid: 8, parent: 0, uid: 501, executable: "/usr/bin/swift-frontend", arguments: [target.appendingPathComponent("Contents/Library/VoAssistSpeech/TTSService.swift").path]),
+            InstallerProcess(pid: 9, parent: 0, uid: 501, executable: "/usr/bin/swift-frontend", arguments: ["/tmp/TTSService.swift"]),
+        ]
+        XCTAssertEqual(Set(InstallationRuntime.ownedProcesses(processes, app: target, uid: 501).map(\.pid)), [1, 2, 5, 8])
+    }
+    func testArgumentReaderPreservesSpaces() throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sh")
+        child.arguments = ["-c", "read line", "path with spaces"]
+        let input = Pipe(); child.standardInput = input
+        try child.run()
+        defer { child.terminate(); child.waitUntilExit() }
+        XCTAssertTrue(InstallationRuntime.arguments(child.processIdentifier).contains("path with spaces"))
+    }
+    func testStopsOnlyIsolatedOwnedProcess() throws {
+        // 独立临时进程，不访问真实 LaunchAgent，也不停止用户正在使用的语音。
+        let service = payload.appendingPathComponent(AssistantInstallation.requiredFiles[3])
+        try FileManager.default.removeItem(at: service)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: service)
+        let owned = Process(); owned.executableURL = service; owned.arguments = ["60"]
+        let unrelated = Process(); unrelated.executableURL = URL(fileURLWithPath: "/bin/sleep"); unrelated.arguments = ["60"]
+        try owned.run(); try unrelated.run()
+        defer {
+            if owned.isRunning { owned.terminate() }; owned.waitUntilExit()
+            if unrelated.isRunning { unrelated.terminate() }; unrelated.waitUntilExit()
         }
-        XCTAssertFalse(files.fileExists(atPath: installed.path))
-        XCTAssertEqual(try Data(contentsOf: legacy.appendingPathComponent("existing")), Data([42]))
-        try files.removeItem(at: legacy)
-        try Data("invalid".utf8).write(to: archive)
-        XCTAssertThrowsError(try installAssistant(archive, in: applications))
-        XCTAssertFalse(files.fileExists(atPath: installed.path))
+        try InstallationRuntime.stop(app: payload, status: { _ in }, stopJob: {})
+        owned.waitUntilExit()
+        XCTAssertFalse(owned.isRunning)
+        XCTAssertTrue(unrelated.isRunning)
+    }
+    func testDestinationRaceDoesNotOverwriteNewArrival() throws {
+        XCTAssertThrowsError(try AssistantInstallation.install(payload: payload, applications: apps,
+            verify: { _ in }, stop: { _ in try self.makeApp(self.target, version: "external") }, status: { _ in }))
+        XCTAssertEqual(try version(target), "external")
     }
 }

@@ -1,32 +1,254 @@
+import Foundation
+import NaturalLanguage
+
 /// Which of a scheme's voices reads a stretch of text.
-public enum RunVoice: Equatable {
+public enum RunVoice: Hashable, CaseIterable {
     /// The main voice.
     case main
-    /// The secondary voice: Latin text inside a Chinese main voice's text, Chinese characters inside any other.
+    /// 副语音；macOS 按语言大类匹配，iOS 保留旧的双语分配。
     case other
+    case third
 }
 
 public struct LanguageRun: Equatable {
     public var text: String
     public var voice: RunVoice
+    public var endsInSpokenSymbol: Bool
 
-    public init(_ text: String, _ voice: RunVoice) {
+    public init(_ text: String, _ voice: RunVoice, endsInSpokenSymbol: Bool = false) {
         self.text = text
         self.voice = voice
+        self.endsInSpokenSymbol = endsInSpokenSymbol
     }
 }
 
-/// Bilingual reading: the system voices read the other language badly (a Chinese voice spells or mangles English words,
-/// an English voice skips Chinese), so those stretches go to the scheme's secondary voice.
-///
-/// Only words go to the secondary voice. For a Chinese main voice that is runs of Latin letters, with the apostrophes
-/// and hyphens inside words ("don't", "Wi-Fi", not pronounced) and the spaces between words; for any other main voice
-/// (Japanese excepted: its kanji are Han characters too) runs of Chinese characters with their punctuation. Digits and
-/// symbols always stay with the main voice: a phone number or "MP3"'s 3 in English inside Chinese, or "Node.js"'s dot
-/// and "user@example.com"'s @ read (or swallowed) by the English voice, sounded wrong. Punctuation that only marks a
-/// pause (sentence and clause ends, quotes, brackets) is not read out: it stays with the stretch before it, whose voice
-/// makes the pause; a dot inside a word ("Node.js", "example.com") is read out by the main voice instead.
+/// macOS：字符分段、语言识别、语音匹配分开；数字和读出的符号归主语音，停顿标点沿用合并规则。
+/// iOS 继续使用 split(_:mainLanguage:) 的旧双语规则。
 public enum LanguageRuns {
+    /// 配置判重和文本匹配共用的大语言标识。
+    public static func languageGroup(_ code: String) -> String {
+        let base = code.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-").first.map(String.init) ?? ""
+        return base == "yue" || base == "cmn" ? "zh" : base
+    }
+
+    public struct TextPart: Hashable {
+        public enum Kind: Hashable { case latin, nonLatin, number, main }
+        public var text: String
+        public var kind: Kind
+    }
+
+    /// 只划分文字，不依赖方案。单词内部的撇号、连字符及拉丁词间空格沿用原规则。
+    public static func textParts(_ text: String) -> [TextPart] {
+        var result: [TextPart] = []
+        for piece in latinRuns(Array(text)) {
+            if piece.voice == .other {
+                result.append(TextPart(text: piece.text, kind: .latin))
+                continue
+            }
+            let chars = Array(piece.text)
+            for (i, c) in chars.enumerated() {
+                let numericSeparator = ".:-,".contains(c) && i > 0 && i + 1 < chars.count
+                    && chars[i - 1].isNumber && !chars[i - 1].isLetter && chars[i + 1].isNumber && !chars[i + 1].isLetter
+                // 一、万、京等汉字也有 Unicode 数值属性，必须先按文字处理。
+                let kind: TextPart.Kind = c.isLetter ? .nonLatin : c.isNumber || numericSeparator ? .number : .main
+                if result.last?.kind == kind {
+                    result[result.count - 1].text.append(c)
+                } else {
+                    result.append(TextPart(text: String(c), kind: kind))
+                }
+            }
+        }
+        // 文件名的点可能和括号、引号或其他连续符号同属一个 main 片段。
+        // 旁白会把括号展开成名称并在点前插入空格，因此允许点前的水平空白。
+        // 点后必须紧接文字/数字；不跨换行，也不拆连续点（省略号）或句末点。
+        var separated: [TextPart] = []
+        for (i, part) in result.enumerated() {
+            if part.kind == .main, part.text.last == ".", part.text.count > 1,
+               i > 0, i + 1 < result.count,
+               result[i - 1].kind != .main, result[i + 1].kind != .main,
+               filenameSymbolPrefix(part.text.dropLast()) {
+                separated.append(TextPart(text: String(part.text.dropLast()), kind: .main))
+                separated.append(TextPart(text: ".", kind: .main))
+            } else { separated.append(part) }
+        }
+        return separated
+    }
+
+    private static func filenameSymbolPrefix(_ text: Substring) -> Bool {
+        !text.isEmpty && text.allSatisfy { !$0.isNewline && $0 != "." && $0 != "…" && $0 != "。" }
+    }
+
+    public static func detectedLanguage(_ part: TextPart) -> String? {
+        switch part.kind {
+        case .main, .number: return nil
+        case .latin, .nonLatin:
+            let recognizer = NLLanguageRecognizer()
+            recognizer.processString(part.text)
+            return detectedGroup(for: part.text, using: recognizer)
+        }
+    }
+
+    /// 先合并同一语言大类的候选概率，再选择语言，避免简繁中文拆票后输给日语。
+    static func dominantLanguageGroup(_ hypotheses: [String: Double], text: String = "") -> String? {
+        var groups: [String: Double] = [:]
+        for (language, probability) in hypotheses where probability.isFinite && probability > 0 {
+            groups[languageGroup(language), default: 0] += probability
+        }
+        let winner = groups.max {
+            $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value
+        }?.key
+        // 仅在纯汉字的中日候选接近时偏向中文，不改变假名或其他语言的判断。
+        if winner == "ja", let zh = groups["zh"], let ja = groups["ja"],
+           zh > 0.40, ja - zh < 0.20,
+           groups.allSatisfy({ $0.key == "ja" || $0.value <= zh }),
+           !text.isEmpty, text.allSatisfy(isHan) {
+            return "zh"
+        }
+        return winner
+    }
+
+    private static func detectedGroup(for text: String, using recognizer: NLLanguageRecognizer) -> String? {
+        // 按所有返回的候选汇总，不先按方案支持的语言过滤。
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 100)
+        return dominantLanguageGroup(Dictionary(uniqueKeysWithValues: hypotheses.map { ($0.key.rawValue, $0.value) }), text: text)
+    }
+
+    /// 每个请求独享：复用模型，但每次清空上下文；缓存只保留本次请求的精确输入。
+    final class DetectionSession {
+        private lazy var recognizer = NLLanguageRecognizer()
+        private var cache: [TextPart: String?] = [:]
+        private let compute: ((TextPart) -> String?)?
+
+        init(compute: ((TextPart) -> String?)? = nil) { self.compute = compute }
+
+        func detect(_ part: TextPart) -> String? {
+            guard part.kind == .latin || part.kind == .nonLatin else { return nil }
+            if let cached = cache[part] { return cached }
+            let result: String?
+            if let compute {
+                result = compute(part)
+            } else {
+                recognizer.reset()
+                recognizer.processString(part.text)
+                result = LanguageRuns.detectedGroup(for: part.text, using: recognizer)
+            }
+            // 超长或大量不同文本不无限占内存；也缓存“无法识别”，不缓存语音角色。
+            if cache.count < 256 && part.text.utf8.count <= 4096 {
+                cache.updateValue(result, forKey: part)
+            }
+            return result
+        }
+    }
+
+    // 仅匹配明确的网络地址，避免把普通文件名当成域名。朗读仍使用常规分段。
+    private static let addressPattern = try! NSRegularExpression(
+        pattern: #"(?i)(?:https?://[a-z0-9_~%+/&=#:?.@-]*[a-z0-9_~%/#-]|(?<![a-z0-9._%+-])[a-z0-9._%+-]++@[a-z0-9-]++(?:\.[a-z0-9-]++)+)"#)
+
+    private static func routingParts(_ text: String) -> (parts: [TextPart], addresses: [Int: (end: Int, text: String)]) {
+        guard text.contains("@") || text.contains("://") else { return (textParts(text), [:]) }
+        var parts: [TextPart] = []
+        var addresses: [Int: (end: Int, text: String)] = [:]
+        var start = text.startIndex
+        for match in addressPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            parts += textParts(String(text[start..<range.lowerBound]))
+            let address = String(text[range])
+            let first = parts.count
+            parts += textParts(address)
+            addresses[first] = (parts.count, address)
+            start = range.upperBound
+        }
+        parts += textParts(String(text[start...]))
+        return (parts, addresses)
+    }
+
+    /// 先匹配检测语言；拉丁文字未匹配时先尝试英语，其余情况回退主声音。
+    public static func split(_ text: String, scheme: VoiceScheme,
+                             detect: ((TextPart) -> String?)? = nil) -> [LanguageRun] {
+        #if !os(macOS)
+        return scheme.secondary == nil ? [LanguageRun(text, .main)] : split(text, mainLanguage: scheme.main.lang)
+        #else
+        guard scheme.secondary != nil || scheme.third != nil else { return [LanguageRun(text, .main)] }
+        let recognize = detect ?? DetectionSession().detect
+        let (parts, addresses) = routingParts(text)
+        var languages = [String?](repeating: nil, count: parts.count)
+        var index = 0
+        while index < parts.count {
+            if let address = addresses[index] {
+                let language = recognize(TextPart(text: address.text, kind: .latin))
+                for i in index..<address.end where parts[i].kind == .latin { languages[i] = language }
+                index = address.end
+                continue
+            }
+            if parts[index].kind == .latin {
+                languages[index] = recognize(parts[index])
+                index += 1
+                continue
+            }
+            guard parts[index].kind == .nonLatin else { index += 1; continue }
+            let start = index
+            index += 1
+            // 空格和顿号保留片段内部的日文上下文。只把两端文字之间的内容交给检测器。
+            while index + 1 < parts.count, parts[index].kind == .main,
+                  parts[index].text.allSatisfy({ ($0.isWhitespace && !$0.isNewline) || $0 == "、" }),
+                  parts[index + 1].kind == .nonLatin {
+                index += 2
+            }
+            let context = TextPart(text: parts[start..<index].map(\.text).joined(), kind: .nonLatin)
+            let language = recognize(context)
+            for i in start..<index where parts[i].kind == .nonLatin { languages[i] = language }
+        }
+        var raw: [Piece] = []
+        var opening = ""
+        var quotes = Set<Character>()
+        for (i, part) in parts.enumerated() {
+            let role = part.kind == .main || part.kind == .number ? RunVoice.main
+                : scheme.role(forLanguage: languages[i], fallbackLanguage: part.kind == .latin ? "en" : nil)
+            // 文件名或单词内部的点要读出，兼容“姜育恒.flac”；普通停顿标点仍附着邻近文字。
+            let afterSymbols = i > 1 && parts[i - 1].kind == .main
+                && filenameSymbolPrefix(parts[i - 1].text[...]) && parts[i - 2].kind != .main
+            let dotInWord = part.text == "." && i > 0 && i + 1 < parts.count
+                && (parts[i - 1].kind != .main || afterSymbols) && parts[i + 1].kind != .main
+                && !(parts[i - 1].kind == .number && parts[i + 1].kind == .number)
+            if part.kind == .main && !dotInWord {
+                // 一组标点可能同时结束上一句并引出下一句，例如 。”：“。
+                var trailing = ""
+                for c in part.text {
+                    let isOpening: Bool
+                    if c == "\"" || c == "'" {
+                        // 单词内部的撇号已经由 latinRuns 保留。成对引号跨片段跟踪。
+                        if quotes.remove(c) != nil {
+                            isOpening = false
+                        } else {
+                            isOpening = i + 1 < parts.count && (i == 0 || !trailing.isEmpty || !opening.isEmpty
+                                || parts[i - 1].kind != .latin || parts[i + 1].kind == .latin)
+                            if isOpening { quotes.insert(c) }
+                        }
+                    } else {
+                        isOpening = "“‘（【「『《〈〔〖(«".contains(c)
+                    }
+                    if isOpening || (!opening.isEmpty && c.isWhitespace) {
+                        opening.append(c)
+                    } else {
+                        trailing += opening
+                        opening = ""
+                        trailing.append(c)
+                    }
+                }
+                if !trailing.isEmpty {
+                    raw.append(Piece(text: trailing, voice: .main, spoken: speakable(trailing)))
+                }
+            } else {
+                raw.append(Piece(text: opening + part.text, voice: role, spoken: true, endsInSpokenSymbol: dotInWord))
+                opening = ""
+            }
+        }
+        if !opening.isEmpty { raw.append(Piece(text: opening, voice: .main, spoken: false)) }
+        return merged(raw, whole: text, punctuationAssigned: true)
+        #endif
+    }
+
+    /// iOS 的旧分段入口，也用于比较旧行为。
     public static func split(_ text: String, mainLanguage: String) -> [LanguageRun] {
         let raw: [Piece]
         if isChinese(mainLanguage) {
@@ -102,6 +324,7 @@ public enum LanguageRuns {
         var text: String
         var voice: RunVoice
         var spoken: Bool
+        var endsInSpokenSymbol = false
     }
 
     private static func latinRuns(_ chars: [Character]) -> [Piece] {
@@ -176,11 +399,14 @@ public enum LanguageRuns {
     }
 
     /// Fragments with nothing to read (spaces, pause punctuation) are glued to a neighbour; neighbours of one voice join.
-    private static func merged(_ pieces: [Piece], whole: String) -> [LanguageRun] {
+    private static func merged(_ pieces: [Piece], whole: String, punctuationAssigned: Bool = false) -> [LanguageRun] {
         var out: [Piece] = []
         for p in pieces {
-            if var last = out.last, !p.spoken || last.voice == p.voice {
+            if var last = out.last, !p.spoken || (last.voice == p.voice && !last.endsInSpokenSymbol && !p.endsInSpokenSymbol) {
                 last.text += p.text
+                // 前导空格或停顿标点合入正文后，整段不能再作为空白附到下一语音。
+                last.spoken = last.spoken || p.spoken
+                if !p.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { last.endsInSpokenSymbol = p.endsInSpokenSymbol }
                 out[out.count - 1] = last
             } else {
                 out.append(p)
@@ -190,17 +416,41 @@ public enum LanguageRuns {
             let head = out.removeFirst()
             out[0].text = head.text + out[0].text
         }
-        // spaces and pause punctuation between two runs end the first one: its last character decides the pause at the
-        // switch (a stretch that is nothing but such a character, the dot inside a word, stays as it is, and so does
-        // punctuation that leads into a symbol, the colon of "https://")
-        for i in out.indices.dropFirst() {
-            let lead = out[i].text.prefix { $0.isWhitespace || isPausePunct($0) }
-            guard !lead.isEmpty, lead.count < out[i].text.count else { continue }
-            let next = out[i].text[lead.endIndex]
-            guard next.isLetter || next.isNumber else { continue }
-            out[i - 1].text += lead
-            out[i].text.removeFirst(lead.count)
+        // 旧双语分段尚未分配前导标点。新路径已将左引号等归入后文。
+        if !punctuationAssigned {
+            for i in out.indices.dropFirst() {
+                let lead = out[i].text.prefix { $0.isWhitespace || isPausePunct($0) }
+                guard !lead.isEmpty, lead.count < out[i].text.count else { continue }
+                let next = out[i].text[lead.endIndex]
+                guard next.isLetter || next.isNumber else { continue }
+                out[i - 1].text += lead
+                if lead.contains(where: { !$0.isWhitespace }) { out[i - 1].endsInSpokenSymbol = false }
+                out[i].text.removeFirst(lead.count)
+            }
         }
-        return out.isEmpty ? [LanguageRun(whole, .main)] : out.map { LanguageRun($0.text, $0.voice) }
+        return out.isEmpty ? [LanguageRun(whole, .main)] : out.map { LanguageRun($0.text, $0.voice, endsInSpokenSymbol: $0.endsInSpokenSymbol) }
     }
+}
+
+/// 默认只提供最常用的中英日例句，其余语言由用户输入。
+public enum VoiceSamples {
+    public static func text(for language: String) -> String {
+        switch LanguageRuns.languageGroup(language) {
+        case "zh": return "你好，这是我的声音。编号 1234。"
+        case "en": return "Hello, this is my voice. Number 1234."
+        case "ja": return "こんにちは、これは私の声です。番号は1234です。"
+        default: return ""
+        }
+    }
+    /// 校准使用完整句子；保持原中英样本，为日语和韩语声音提供对应语言。
+    public static func calibrationText(for language: String) -> String {
+        switch LanguageRuns.languageGroup(language) {
+        case "zh": return "今天天气很好，我们一起去公园散步，然后回家吃饭。"
+        case "ja": return "今日は天気がいいので、友達と公園を散歩してから、家に帰って夕食を食べます。"
+        case "ko": return "오늘은 날씨가 좋아서 친구와 공원을 산책한 다음 집에 돌아와 저녁을 먹습니다."
+        default: return "The quick brown fox jumps over the lazy dog, then runs back home for dinner."
+        }
+    }
+
+    public static let mixed = "请打开 Finder 窗口，输入编号 1234，然后按 Return 确认。Hello, this is a voice test. 今日は晴れです。番号は5678です。"
 }
