@@ -113,8 +113,13 @@ public enum ApplePlanner {
     }
 
     static func punctuationPause(after text: String) -> Int? {
-        guard text.contains(where: { $0.isLetter || $0.isNumber }),
-              let end = text.trimmingCharacters(in: .whitespaces).last else { return nil }
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        #if os(macOS)
+        // 换语音时，句末标点后的右引号、右括号不应遮住原有停顿。
+        guard let end = text.last(where: { !$0.isWhitespace && !closers.contains($0) }) else { return nil }
+        #else
+        guard let end = text.trimmingCharacters(in: .whitespaces).last else { return nil }
+        #endif
         if clauseMarks.contains(end) { return clausePauseMs }
         if sentenceMarks.contains(end) { return sentencePauseMs }
         return nil

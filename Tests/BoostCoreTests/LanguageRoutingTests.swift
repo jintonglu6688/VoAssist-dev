@@ -6,6 +6,87 @@ final class LanguageRoutingTests: XCTestCase {
     let korean = VoiceEntry(id: "com.apple.voice.compact.ko-KR.Yuna", name: "Yuna", lang: "ko-KR")
     var scheme: VoiceScheme { VoiceScheme(name: "三语", main: .tingting, secondary: .samantha, third: japanese) }
 
+    func testQuotedSpeechHasIndependentDetectionAndPairedPunctuation() {
+        let cases = [
+            ("小明说：“今日はいい天気ですね。”", ["小明说", "今日はいい天気ですね"], [LanguageRun("小明说：", .main), LanguageRun("“今日はいい天気ですね。”", .third)]),
+            ("他说：“Hello world!”然后离开了。", ["他说", "Hello world", "然后离开了"], [LanguageRun("他说：", .main), LanguageRun("“Hello world!”", .other), LanguageRun("然后离开了。", .main)]),
+            ("他说：\"I'm here, don't go!\"然后离开了。", ["他说", "I'm here", "don't go", "然后离开了"], [LanguageRun("他说：", .main), LanguageRun("\"I'm here, don't go!\"", .other), LanguageRun("然后离开了。", .main)]),
+            ("中文「『今日は晴れです？！』」中文", ["中文", "今日は晴れです", "中文"], [LanguageRun("中文", .main), LanguageRun("「『今日は晴れです？！』」", .third), LanguageRun("中文", .main)]),
+            ("中文，今日は晴れです。中文", ["中文", "今日は晴れです", "中文"], [LanguageRun("中文，", .main), LanguageRun("今日は晴れです。", .third), LanguageRun("中文", .main)])
+        ]
+        for (text, expectedInputs, expectedRuns) in cases {
+            var inputs: [String] = []
+            let runs = LanguageRuns.split(text, scheme: scheme) { part in
+                inputs.append(part.text)
+                return part.kind == .latin ? "en" : part.text.contains("今日") ? "ja" : "zh"
+            }
+            XCTAssertEqual(inputs, expectedInputs, text)
+            XCTAssertEqual(runs, expectedRuns, text)
+            XCTAssertEqual(runs.map(\.text).joined(), text)
+        }
+    }
+
+    func testVoiceOverBracketedReviewTitleKeepsChineseBeforeProductName() {
+        let title = "【送测】高性价比新选择？Fosi SP400无源音箱开箱  加号   评测"
+        let ssml = #"<speak><prosody pitch="+0.0%" rate="219.99998%" volume="+0.0dB"><lang xml:lang="cmn"><voice name=""><break time="60.0ms"/>\#(title)</voice><voice name=""><break time="60.0ms"/>链接</voice><voice name=""><break time="60.0ms"/>标题级别3</voice></lang></prosody></speak>"#
+        let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: RuleBook([]), map: .measured)
+        XCTAssertEqual(plan.segments, [.main, .other, .main])
+        XCTAssertEqual(plan.pieces.filter { $0.voice == .other }.map(\.text), ["Fosi SP"])
+        XCTAssertEqual(plan.pieces.map(\.text).joined(), title + "链接标题级别3")
+    }
+
+    func testVoiceOverExpandedEmojiWithLeadingSpaceKeepsMainVoice() {
+        let prefix = " 派对礼宾花  "
+        let english = "Update ran successfully! Please restart Codex.\n"
+        let text = prefix + english
+        XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(prefix, .main), LanguageRun(english, .other)])
+        let ssml = #"<speak><prosody pitch="+0.0%" rate="219.99998%" volume="+0.0dB"><lang xml:lang="cmn"><voice name="">\#(text)</voice></lang></prosody></speak>"#
+        let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: RuleBook([]), map: .measured)
+        XCTAssertEqual(plan.segments, [.main, .other])
+        XCTAssertEqual(plan.pieces.first?.text, prefix)
+        XCTAssertEqual(LanguageRuns.split("（中文） Hello", scheme: scheme),
+                       [LanguageRun("（中文） ", .main), LanguageRun("Hello", .other)])
+        XCTAssertEqual(LanguageRuns.split("  Hello", scheme: scheme), [LanguageRun("  Hello", .other)])
+    }
+
+    func testCelebrationEmojiKeepsMainVoiceBeforeEnglishAnnouncement() {
+        let text = "🎉 Update ran successfully! Please restart Codex."
+        let expected = [LanguageRun("🎉 ", .main), LanguageRun("Update ran successfully! Please restart Codex.", .other)]
+        XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), expected)
+        XCTAssertEqual(scheme.runs(text, rules: RuleBook([])), expected)
+        XCTAssertEqual(LanguageRuns.split("🎉", scheme: scheme), [LanguageRun("🎉", .main)])
+        for ssml in ["<speak>\(text)</speak>", "<speak><lang xml:lang=\"en-US\"><voice name=\"\">\(text)</voice></lang></speak>"] {
+            let plan = ApplePlanner.plan(ssml, scheme: scheme, rules: RuleBook([]), map: .measured)
+            XCTAssertEqual(plan.pieces.first?.text, "🎉 ")
+            XCTAssertEqual(plan.pieces.first?.voice, .main)
+            XCTAssertTrue(plan.pieces.dropFirst().allSatisfy { $0.voice == .other })
+        }
+    }
+
+    func testHanPreferenceRequiresStrongChineseCandidateAndSmallGap() {
+        let close = ["ja": 0.58, "zh-Hans": 0.21, "zh-Hant": 0.21]
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送"), "zh")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送る"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(close, text: "送A"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.51, "zh": 0.40, "ko": 0.09], text: "送"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.51, "zh": 0.39, "ko": 0.10], text: "送"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.60, "zh": 0.40], text: "送"), "ja")
+        XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ko": 0.54, "zh": 0.46], text: "送"), "ko")
+    }
+
+    func testAmbiguousHanWordsAndVoiceOverPromptUseChinese() {
+        let session = LanguageRuns.DetectionSession()
+        for text in ["送", "波浪号", "歌曲名称"] {
+            let part = LanguageRuns.TextPart(text: text, kind: .nonLatin)
+            XCTAssertEqual(LanguageRuns.detectedLanguage(part), "zh", text)
+            XCTAssertEqual(session.detect(part), "zh", text)
+        }
+        for text in ["0331:  波浪号   $ ", "1029   波浪号    % "] {
+            XCTAssertEqual(LanguageRuns.split(text, scheme: scheme), [LanguageRun(text, .main)])
+        }
+        XCTAssertEqual(LanguageRuns.split("送る", scheme: scheme), [LanguageRun("送る", .third)])
+    }
+
     func testDetectionCombinesProbabilitiesBeforeChoosingLanguageGroup() {
         XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.365, "zh-Hant": 0.352, "zh-Hans": 0.283]), "zh")
         XCTAssertEqual(LanguageRuns.dominantLanguageGroup(["ja": 0.424, "zh-Hant": 0.323, "zh-Hans": 0.253]), "zh")
@@ -151,13 +232,41 @@ final class LanguageRoutingTests: XCTestCase {
             contexts.append(part.text)
             return "ja"
         }
-        XCTAssertEqual(contexts, ["東京、今日は", "年です。"])
+        XCTAssertEqual(contexts, ["東京、今日は", "年です"])
         XCTAssertEqual(runs, [LanguageRun("東京、今日は", .third), LanguageRun("2026", .main), LanguageRun("年です。", .third)])
         XCTAssertEqual(runs.map(\.text).joined(), text)
     }
 
+    func testWordConnectorsAndAddressDetection() {
+        for word in ["e-mail", "well-known", "don't", "I'm", "it's", "it’s"] {
+            XCTAssertEqual(LanguageRuns.textParts(word), [.init(text: word, kind: .latin)])
+        }
+        for (text, expected) in [("Hello,world", ["Hello", "world"]), ("中文-English", ["中文", "English"]),
+                                 ("Visit https://example.com now", ["Visit", "https://example.com", "now"]),
+                                 ("user@example.com", ["user@example.com"])] {
+            var inputs: [String] = []
+            let runs = LanguageRuns.split(text, scheme: scheme) { part in
+                inputs.append(part.text)
+                return part.kind == .latin ? "en" : "zh"
+            }
+            XCTAssertEqual(inputs, expected, text)
+            XCTAssertEqual(runs.map(\.text).joined(), text)
+            if text.contains(".com") {
+                XCTAssertTrue(runs.contains(LanguageRun(".", .main, endsInSpokenSymbol: true)))
+            }
+        }
+    }
+
+    func testQuotedSentencesWithSystemDetection() {
+        XCTAssertEqual(LanguageRuns.split("小明说：“今日はいい天気ですね。”", scheme: scheme),
+                       [LanguageRun("小明说：", .main), LanguageRun("“今日はいい天気ですね。”", .third)])
+        XCTAssertEqual(LanguageRuns.split("他说：“Hello world!”然后离开了。", scheme: scheme),
+                       [LanguageRun("他说：", .main), LanguageRun("“Hello world!”", .other), LanguageRun("然后离开了。", .main)])
+        XCTAssertEqual(ApplePlanner.switchPause(after: "“Hello world!”", speed: 1), 240)
+    }
+
     func testNumericSeparatorsRemainInNumberUnits() {
-        for number in ["3.14", "1,234.56", "27.1.2", "１２.３４"] {
+        for number in ["3.14", "1,234.56", "27.1.2", "１２.３４", "12:30", "2026-12-12", "192.168.1.1"] {
             let parts = LanguageRuns.textParts("Hello " + number)
             XCTAssertTrue(parts.contains { $0.kind == .number && $0.text == number })
             var detected: [String] = []
