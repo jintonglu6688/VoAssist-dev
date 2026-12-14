@@ -1,0 +1,157 @@
+{
+  "说明": "正式内嵌 XPC 服务与临时沙盒客户端，不授予独立服务访问权限或用户 App Group；开发证书签名，接收首块非静音 PCM 的耗时，不等同于实际旁白完整端到端延迟。前两句后等待 2 秒预热，其余间隔 0.2 秒，使用不同短句避免整句音频缓存。",
+  "版本": {
+    "before": 48,
+    "after": 49
+  },
+  "结果": {
+    "before": [
+      {
+        "request": 1,
+        "text": "打开设置",
+        "first_audio_ms": 859.4
+      },
+      {
+        "request": 2,
+        "text": "打开 Settings",
+        "first_audio_ms": 551.1
+      },
+      {
+        "request": 3,
+        "text": "关闭窗口",
+        "first_audio_ms": 546.0
+      },
+      {
+        "request": 4,
+        "text": "关闭 Window",
+        "first_audio_ms": 630.7
+      },
+      {
+        "request": 5,
+        "text": "返回桌面",
+        "first_audio_ms": 547.4
+      },
+      {
+        "request": 6,
+        "text": "查看 Desktop",
+        "first_audio_ms": 621.7
+      },
+      {
+        "request": 7,
+        "text": "打开文件",
+        "first_audio_ms": 548.6
+      },
+      {
+        "request": 8,
+        "text": "打开 File",
+        "first_audio_ms": 629.1
+      },
+      {
+        "request": 9,
+        "text": "保存方案",
+        "first_audio_ms": 532.7
+      },
+      {
+        "request": 10,
+        "text": "保存 Profile",
+        "first_audio_ms": 640.5
+      },
+      {
+        "request": 11,
+        "text": "切换页面",
+        "first_audio_ms": 530.3
+      },
+      {
+        "request": 12,
+        "text": "切换 Page",
+        "first_audio_ms": 639.4
+      },
+      {
+        "request": 13,
+        "text": "检查更新",
+        "first_audio_ms": 548.4
+      },
+      {
+        "request": 14,
+        "text": "检查 Update",
+        "first_audio_ms": 636.2
+      }
+    ],
+    "after": [
+      {
+        "request": 1,
+        "text": "打开设置",
+        "first_audio_ms": 798.1
+      },
+      {
+        "request": 2,
+        "text": "打开 Settings",
+        "first_audio_ms": 8.9
+      },
+      {
+        "request": 3,
+        "text": "关闭窗口",
+        "first_audio_ms": 28.4
+      },
+      {
+        "request": 4,
+        "text": "关闭 Window",
+        "first_audio_ms": 21.9
+      },
+      {
+        "request": 5,
+        "text": "返回桌面",
+        "first_audio_ms": 25.1
+      },
+      {
+        "request": 6,
+        "text": "查看 Desktop",
+        "first_audio_ms": 23.1
+      },
+      {
+        "request": 7,
+        "text": "打开文件",
+        "first_audio_ms": 31.2
+      },
+      {
+        "request": 8,
+        "text": "打开 File",
+        "first_audio_ms": 2.6
+      },
+      {
+        "request": 9,
+        "text": "保存方案",
+        "first_audio_ms": 24.5
+      },
+      {
+        "request": 10,
+        "text": "保存 Profile",
+        "first_audio_ms": 23.5
+      },
+      {
+        "request": 11,
+        "text": "切换页面",
+        "first_audio_ms": 23.5
+      },
+      {
+        "request": 12,
+        "text": "切换 Page",
+        "first_audio_ms": 22.0
+      },
+      {
+        "request": 13,
+        "text": "检查更新",
+        "first_audio_ms": 21.5
+      },
+      {
+        "request": 14,
+        "text": "检查 Update",
+        "first_audio_ms": 21.0
+      }
+    ]
+  },
+  "预热后中位数_ms": {
+    "before": 585.1500000000001,
+    "after": 23.3
+  }
+}

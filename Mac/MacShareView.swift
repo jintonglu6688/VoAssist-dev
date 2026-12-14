@@ -12,40 +12,40 @@ struct MacShareView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("分享与导入").font(.title2).accessibilityAddTraits(.isHeader)
-            Picker("导出内容", selection: $kind) {
-                ForEach(ExportKind.allCases) { Text($0.rawValue).tag($0) }
+            Text(L10n.text("分享与导入")).font(.title2).accessibilityAddTraits(.isHeader)
+            Picker(L10n.text("导出内容"), selection: $kind) {
+                ForEach(ExportKind.allCases) { Text(L10n.lookup($0.rawValue)).tag($0) }
             }
-            HStack {
-                Button("复制为文字") {
+            AdaptiveActions {
+                Button(L10n.text("复制为文字")) {
                     do {
                         let file = try export()
                         NSPasteboard.general.clearContents()
-                        notice = NSPasteboard.general.setString(file.text, forType: .string) ? "已复制。" : "无法写入剪贴板。"
+                        notice = NSPasteboard.general.setString(file.text, forType: .string) ? L10n.text("已复制。") : L10n.text("无法写入剪贴板。")
                     } catch { notice = error.localizedDescription }
                 }
-                Button("保存文件…") { Task { await saveFile() } }
+                Button(L10n.text("保存文件…")) { Task { await saveFile() } }
                 if let shareFile {
-                    ShareLink(item: shareFile, preview: SharePreview(shareFile.name)) { Text("分享文件") }
+                    ShareLink(item: shareFile, preview: SharePreview(shareFile.name)) { Text(L10n.text("分享文件")) }
                 }
             }
             Divider()
-            HStack {
-                Button("从剪贴板导入") {
+            AdaptiveActions {
+                Button(L10n.text("从剪贴板导入")) {
                     Task { await importText(NSPasteboard.general.string(forType: .string) ?? "") }
                 }
-                Button("从文件导入…") { Task { await openFile() } }
+                Button(L10n.text("从文件导入…")) { Task { await openFile() } }
             }.disabled(busy)
             HStack {
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
-        .padding(24).frame(width: 440)
+        .padding(24).frame(width: L10n.locale.languageCode == "en" ? 560 : 440)
         .onAppear { shareFile = try? export() }
         .onChange(of: kind) { _ in shareFile = try? export() }
-        .alert("分享与导入", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
-            Button("好") { notice = nil }
+        .alert(L10n.text("分享与导入"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button(L10n.text("好")) { notice = nil }
         } message: { Text(notice ?? "") }
     }
 
@@ -92,24 +92,24 @@ struct MacShareView: View {
     }
 
     @MainActor static func apply(_ text: String, didImport: (Int) -> Void) async throws -> String {
-        guard let bundle = ShareBundle.parse(text) else { return "无法识别旁白助手的方案或规则。" }
+        guard let bundle = ShareBundle.parse(text) else { return L10n.text("无法识别旁白助手的方案或规则。") }
         var voices: [VoiceEntry] = []
         if let schemes = bundle.schemes, !schemes.isEmpty {
             let catalog = await withCheckedContinuation { continuation in
                 ExtensionProbe.usableVoices { continuation.resume(returning: $0) }
             }
-            guard let catalog, !catalog.isEmpty else { return "暂时读不到本机声音，请稍后重试。" }
+            guard let catalog, !catalog.isEmpty else { return L10n.text("暂时读不到本机声音，请稍后重试。") }
             voices = catalog
         }
         let (result, missing) = try bundle.importOnMac(voices: voices)
         didImport(result.addedSchemes)
         var summary: [String] = []
         if let schemes = bundle.schemes {
-            summary.append("已导入 \(result.addedSchemes) 个方案。")
-            if schemes.count > result.addedSchemes { summary.append("已跳过非苹果主声音的方案。") }
+            summary.append(L10n.text("已导入 \(result.addedSchemes) 个方案。"))
+            if schemes.count > result.addedSchemes { summary.append(L10n.text("已跳过非苹果主语音的方案。")) }
         }
-        if bundle.rules != nil { summary.append("已导入 \(result.addedRules) 条规则，跳过 \(result.skippedRules) 条重复规则。") }
-        if !missing.isEmpty { summary.append("本机缺少声音 \(missing.joined(separator: "、"))，朗读时会尝试同语言的声音。") }
+        if bundle.rules != nil { summary.append(L10n.text("已导入 \(result.addedRules) 条规则，跳过 \(result.skippedRules) 条重复规则。")) }
+        if !missing.isEmpty { summary.append(L10n.text("本机缺少声音 \(missing.joined(separator: "、"))，请在方案中重新选择可用声音。")) }
         return summary.joined(separator: "\n")
     }
 }

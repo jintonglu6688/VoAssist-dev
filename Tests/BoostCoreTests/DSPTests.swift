@@ -161,6 +161,20 @@ final class TrimmerTests: XCTestCase {
         XCTAssertEqual(Double(z.count), Double(lead + tone.count), accuracy: Double(block))
     }
 
+    /// 低于静音阈值但高于噪声底的余韵不能因短衔接而被截断。
+    func testVoiceSwitchPreservesQuietDecayWithoutAddingAnotherPause() {
+        let rate = 24000
+        for decayMs in [12, 40, 100] {
+            let t = Trimmer(sampleRate: rate, innerGapMs: nil)
+            let tone = [Float](repeating: 0.3, count: rate / 10)
+            let decay = [Float](repeating: 0.001, count: rate * decayMs / 1000)
+            let input = tone + decay + [Float](repeating: 0, count: rate / 5)
+            let output = t.push(input) + t.endStretch(capMs: 20)
+            XCTAssertEqual(output.count, tone.count + rate * max(20, min(decayMs, 60)) / 1000)
+            XCTAssertEqual(output[tone.count], 0.001, accuracy: 0.000001)
+        }
+    }
+
     /// "打开Safari": the soft end of "开" stays whole, then exactly the pause asked for, then the next voice with only a
     /// short lead-in (cutting the soft ends away, with no pause, sounded very odd).
     func testVoiceSwitchKeepsNaturalEndsAndExactPause() {
@@ -180,6 +194,18 @@ final class TrimmerTests: XCTestCase {
 }
 
 final class StretchSwitchTests: XCTestCase {
+    func testFixedPauseIsAddedAfterSpeedProcessing() {
+        for speed in [0.5, 0.8, 1, 1.5, 3, 6] {
+            for ms in [30, 100] {
+                let processor = SegmentProcessor(sampleRate: sr, stretch: speed, trimLeading: true, trimTrailing: true)
+                _ = processor.push(sine(300, 0.3) + [Float](repeating: 0, count: sr / 5))
+                let tail = processor.endStretch(capMs: ms, fixedPlaybackPause: true)
+                let quiet = tail.reversed().prefix { abs($0) <= Trimmer.threshold }.count
+                XCTAssertEqual(quiet, sr * ms / 1000, "speed=\(speed), pause=\(ms)")
+            }
+        }
+    }
+
     func testIndependentSpeedsAcrossVoiceChanges() {
         let tone = sine(200, 1)
         let p = SegmentProcessor(sampleRate: sr, stretch: 2, trimLeading: true, trimTrailing: true)

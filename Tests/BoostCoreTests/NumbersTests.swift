@@ -24,7 +24,7 @@ final class NumbersTests: XCTestCase {
         XCTAssertEqual(zh("气温 -5 度，(−3)"), "气温 负五 度，(负三)")
         XCTAssertEqual(zh("共 1,234,567 人"), "共 一百二十三万四千五百六十七 人")
         XCTAssertEqual(zh("Windows１０"), "Windows十")
-        XCTAssertEqual(zh("iPhone 17 有 MP3"), "iPhone 十七 有 MP三")
+        XCTAssertEqual(zh("Hello 17 有 MP3"), "Hello 十七 有 MP三")
     }
 
     func testChineseTwo() {
@@ -108,7 +108,7 @@ final class NumbersTests: XCTestCase {
         s.numbers = .values
         XCTAssertEqual(s.prepared("50% 和 2个", rules: rules), "百分比五十 和 两个", "the rules see the digits first")
         s.useRules = false
-        XCTAssertEqual(BoostSynthesis.pieces("iPhone 17", scheme: s, rules: rules), [LanguageRun("iPhone ", .other), LanguageRun("十七", .main)])
+        XCTAssertEqual(BoostSynthesis.pieces("Hello 17", scheme: s, rules: rules), [LanguageRun("Hello ", .other), LanguageRun("十七", .main)])
         let plan = ApplePlanner.plan(VoiceOverRate.previewSSML("共 1234 人", percent: 50), scheme: s, rules: rules, map: .measured)
         XCTAssertTrue(plan.ssml.contains("共 一千两百三十四 人"), plan.ssml)
 

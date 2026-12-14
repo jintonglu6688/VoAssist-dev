@@ -1,0 +1,426 @@
+{
+  "日期": "2026-12-09",
+  "环境": {
+    "系统": "macOS 27.2.1 (26B131)",
+    "架构": "arm64",
+    "Swift": "6.4.2",
+    "签名": "ad hoc"
+  },
+  "说明": "独立可行性探针，不代表正式助手已完成集成；时延包含测试框架开销。",
+  "原生与脚本及取消对比": {
+    "brokerPID": 74927,
+    "clientPID": 74926,
+    "nativeCount": 183,
+    "ok": true,
+    "restartedScriptPID": 74939,
+    "scriptCount": 229,
+    "scriptPID": 74928,
+    "staleFramesDiscarded": 0,
+    "tests": [
+      {
+        "chunks": 213,
+        "elapsedMs": 873.1989860534668,
+        "firstMs": 416.3939952850342,
+        "frames": 49659,
+        "label": "script-zh-CN",
+        "peak": 0.6742790937423706,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 223,
+        "elapsedMs": 460.8560800552368,
+        "firstMs": 395.7120180130005,
+        "frames": 41229,
+        "label": "native-zh-CN",
+        "peak": 0.45664671063423157,
+        "sampleRate": 16000,
+        "status": "done",
+        "voice": "com.apple.eloquence.zh-CN.Eddy"
+      },
+      {
+        "chunks": 227,
+        "elapsedMs": 597.9130268096924,
+        "firstMs": 127.1979808807373,
+        "frames": 53054,
+        "label": "script-ja-JP",
+        "peak": 0.630020022392273,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_O-Ren_ja-JP_premium"
+      },
+      {
+        "chunks": 285,
+        "elapsedMs": 235.98694801330566,
+        "firstMs": 163.98000717163086,
+        "frames": 52591,
+        "label": "native-ja-JP",
+        "peak": 0.47743603587150574,
+        "sampleRate": 16000,
+        "status": "done",
+        "voice": "com.apple.eloquence.ja-JP.Eddy"
+      },
+      {
+        "chunks": 225,
+        "elapsedMs": 386.3070011138916,
+        "firstMs": 183.2599639892578,
+        "frames": 52685,
+        "label": "script-en-US",
+        "peak": 0.7257843017578125,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neuralAX_Aaron_en-US_premium"
+      },
+      {
+        "chunks": 262,
+        "elapsedMs": 235.71908473968506,
+        "firstMs": 165.54999351501465,
+        "frames": 48447,
+        "label": "native-en-US",
+        "peak": 0.6568087935447693,
+        "sampleRate": 16000,
+        "status": "done",
+        "voice": "com.apple.eloquence.en-US.Eddy"
+      },
+      {
+        "cancelMs": 0.2790689468383789,
+        "chunks": 3,
+        "elapsedMs": 70.34993171691895,
+        "firstMs": 70.07193565368652,
+        "frames": 495,
+        "label": "cancel-1",
+        "peak": 0.21524858474731445,
+        "sampleRate": 22050,
+        "status": "cancelled",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 213,
+        "elapsedMs": 926.0600805282593,
+        "firstMs": 166.37897491455078,
+        "frames": 49667,
+        "label": "after-cancel-1",
+        "peak": 0.7617483139038086,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "cancelMs": 0.9440183639526367,
+        "chunks": 6,
+        "elapsedMs": 57.7239990234375,
+        "firstMs": 56.78391456604004,
+        "frames": 1380,
+        "label": "cancel-2",
+        "peak": 0.4537743031978607,
+        "sampleRate": 22050,
+        "status": "cancelled",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 212,
+        "elapsedMs": 943.2710409164429,
+        "firstMs": 161.61000728607178,
+        "frames": 49585,
+        "label": "after-cancel-2",
+        "peak": 0.7305878400802612,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "cancelMs": 1.9290447235107422,
+        "chunks": 7,
+        "elapsedMs": 68.47000122070312,
+        "firstMs": 66.54500961303711,
+        "frames": 1548,
+        "label": "cancel-3",
+        "peak": 0.501754879951477,
+        "sampleRate": 22050,
+        "status": "cancelled",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 212,
+        "elapsedMs": 1046.3320016860962,
+        "firstMs": 182.7840805053711,
+        "frames": 49583,
+        "label": "after-cancel-3",
+        "peak": 0.7472444772720337,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "cancelMs": 0.7950067520141602,
+        "chunks": 4,
+        "elapsedMs": 83.15694332122803,
+        "firstMs": 82.36396312713623,
+        "frames": 907,
+        "label": "cancel-4",
+        "peak": 0.4066561758518219,
+        "sampleRate": 22050,
+        "status": "cancelled",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 212,
+        "elapsedMs": 1130.275011062622,
+        "firstMs": 197.46196269989014,
+        "frames": 49563,
+        "label": "after-cancel-4",
+        "peak": 0.6863023042678833,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "cancelMs": 3.6559104919433594,
+        "chunks": 7,
+        "elapsedMs": 102.93495655059814,
+        "firstMs": 99.28297996520996,
+        "frames": 1588,
+        "label": "cancel-5",
+        "peak": 0.5010928511619568,
+        "sampleRate": 22050,
+        "status": "cancelled",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 212,
+        "elapsedMs": 1329.0530443191528,
+        "firstMs": 215.7280445098877,
+        "frames": 49618,
+        "label": "after-cancel-5",
+        "peak": 0.8092547655105591,
+        "sampleRate": 22050,
+        "status": "done",
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "chunks": 0,
+        "elapsedMs": 1.716017723083496,
+        "firstMs": 0,
+        "frames": 0,
+        "label": "missing-voice",
+        "peak": 0,
+        "sampleRate": 0,
+        "status": "error",
+        "voice": "voassist.probe.nonexistent"
+      }
+    ]
+  },
+  "沙盒原生对象创建": [
+    {
+      "created": false,
+      "enumerated": false,
+      "requested": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium",
+      "resolved": ""
+    },
+    {
+      "created": false,
+      "enumerated": false,
+      "requested": "com.apple.ttsbundle.gryphon-neural_O-Ren_ja-JP_premium",
+      "resolved": ""
+    },
+    {
+      "created": false,
+      "enumerated": false,
+      "requested": "com.apple.ttsbundle.gryphon-neuralAX_Aaron_en-US_premium",
+      "resolved": ""
+    }
+  ],
+  "沙盒直接运行系统Swift": {
+    "exitCode": 1,
+    "started": true,
+    "stderr": "xcrun: error: cannot be used within an App Sandbox.\n",
+    "stdout": ""
+  },
+  "沙盒直接运行工具链Swift": {
+    "exitCode": 1,
+    "started": true,
+    "stderr": "<unknown>:0: error: unable to load standard library for target 'arm64-apple-macosx27.2.0'\n",
+    "stdout": ""
+  },
+  "扩展完整链路": {
+    "extensionPID": 74969,
+    "hostPID": 74967,
+    "ok": true,
+    "tests": [
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 451.90906524658203,
+        "framesIncludingSilence": 79872,
+        "language": "zh-CN",
+        "peak": 0.7203083634376526,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 182.88397789001465,
+        "framesIncludingSilence": 65536,
+        "language": "ja-JP",
+        "peak": 0.5683744549751282,
+        "voice": "com.apple.ttsbundle.gryphon-neural_O-Ren_ja-JP_premium"
+      },
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 159.4940423965454,
+        "framesIncludingSilence": 61440,
+        "language": "en-US",
+        "peak": 0.6203099489212036,
+        "voice": "com.apple.ttsbundle.gryphon-neuralAX_Aaron_en-US_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 174.6000051498413,
+        "framesIncludingSilence": 67072,
+        "language": "zh-CN",
+        "peak": 0.7087135314941406,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 182.47699737548828,
+        "framesIncludingSilence": 68608,
+        "language": "zh-CN",
+        "peak": 0.6751429438591003,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 205.5060863494873,
+        "framesIncludingSilence": 73728,
+        "language": "zh-CN",
+        "peak": 0.6897269487380981,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 179.71205711364746,
+        "framesIncludingSilence": 79872,
+        "language": "zh-CN",
+        "peak": 0.6809459924697876,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 213.5559320449829,
+        "framesIncludingSilence": 102400,
+        "language": "zh-CN",
+        "peak": 0.6844738721847534,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      }
+    ],
+    "voiceCount": 230
+  },
+  "扩展补充复测": {
+    "extensionPID": 75565,
+    "hostPID": 75563,
+    "ok": true,
+    "tests": [
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 450.85597038269043,
+        "framesIncludingSilence": 80384,
+        "language": "zh-CN",
+        "peak": 0.7203083634376526,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 178.1599521636963,
+        "framesIncludingSilence": 65024,
+        "language": "ja-JP",
+        "peak": 0.5683744549751282,
+        "voice": "com.apple.ttsbundle.gryphon-neural_O-Ren_ja-JP_premium"
+      },
+      {
+        "afterCancel": false,
+        "complete": true,
+        "firstSoundMs": 153.58901023864746,
+        "framesIncludingSilence": 60416,
+        "language": "en-US",
+        "peak": 0.6203099489212036,
+        "voice": "com.apple.ttsbundle.gryphon-neuralAX_Aaron_en-US_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 167.65499114990234,
+        "framesIncludingSilence": 66048,
+        "language": "zh-CN",
+        "peak": 0.6332542896270752,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 174.6889352798462,
+        "framesIncludingSilence": 67072,
+        "language": "zh-CN",
+        "peak": 0.7386847138404846,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 197.4639892578125,
+        "framesIncludingSilence": 80896,
+        "language": "zh-CN",
+        "peak": 0.7449917793273926,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 199.8230218887329,
+        "framesIncludingSilence": 84992,
+        "language": "zh-CN",
+        "peak": 0.7481159567832947,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      },
+      {
+        "afterCancel": true,
+        "complete": true,
+        "firstSoundMs": 211.2339735031128,
+        "framesIncludingSilence": 93696,
+        "language": "zh-CN",
+        "peak": 0.694923996925354,
+        "voice": "com.apple.ttsbundle.gryphon-neural_Li-Mu_zh-CN_premium"
+      }
+    ],
+    "voiceCount": 230
+  },
+  "服务重启重连": {
+    "brokerPID": 75021,
+    "nativeCount": 184,
+    "ok": true,
+    "scriptCount": 230
+  },
+  "完整测试清理": {
+    "ok": true,
+    "serviceUnregistered": true,
+    "extensionUnregistered": true,
+    "terminatedPIDs": [],
+    "errors": []
+  },
+  "复测清理": {
+    "ok": true,
+    "serviceUnregistered": true,
+    "extensionUnregistered": true,
+    "terminatedPIDs": [],
+    "errors": []
+  }
+}

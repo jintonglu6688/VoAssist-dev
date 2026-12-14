@@ -42,10 +42,19 @@ public final class SegmentProcessor {
     /// One voice's stretch ended and another's follows: everything of it, with the pause cut down to `capMs` (nil = as
     /// the voice made it), comes out now, Sonic flushed, so that the end of the word plays while the system voice is
     /// still switching voices (see `Trimmer.endStretch`).
-    public func endStretch(capMs: Int?) -> [Float] {
-        let t = trimmer?.endStretch(capMs: capMs) ?? []
-        guard let s = sonic else { return applyingGain(t) }
-        return applyingGain(s.push(t) + s.flush())
+    public func endStretch(capMs: Int?, fixedPlaybackPause: Bool = false) -> [Float] {
+        // 固定衔接先去掉合成器多余的尾部静音，保留余韵，再完成变速。
+        let t = trimmer?.endStretch(capMs: fixedPlaybackPause ? 0 : capMs) ?? []
+        var out = sonic.map { $0.push(t) + $0.flush() } ?? t
+        if fixedPlaybackPause, let ms = capMs {
+            let target = sampleRate * min(100, max(0, ms)) / 1000
+            // 余韵计入目标时间；不裁断较长的自然尾音，也不额外叠加完整停顿。
+            let quietTail = out.reversed().prefix { abs($0) <= Trimmer.threshold }.count
+            if quietTail < target {
+                out.append(contentsOf: repeatElement(Float(0), count: target - quietTail))
+            }
+        }
+        return applyingGain(out)
     }
 
     public func finish() -> [Float] {

@@ -16,6 +16,9 @@ private let extensionSubtype = fourCC("VoAs")
 extension ExtensionProbe {
     /// The Apple voices the voice extension can use (see `UsableVoices`), from its state; nil if it cannot be loaded yet.
     static func usableVoices(done: @escaping ([VoiceEntry]?) -> Void) {
+        #if os(macOS)
+        DispatchQueue.global(qos: .userInitiated).async { done((try? RemoteSpeechBackend.catalogue())?.voices) }
+        #else
         AUAudioUnit.instantiate(with: extensionComponent, options: .loadOutOfProcess) { au, _ in
             guard let list = au?.fullState?[UsableVoices.stateKey] as? [[String: String]] else { done(nil); return }
             done(list.compactMap { d in
@@ -23,6 +26,7 @@ extension ExtensionProbe {
                 return VoiceEntry(id: id, name: name, lang: lang)
             })
         }
+        #endif
     }
 }
 

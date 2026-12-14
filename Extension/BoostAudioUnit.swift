@@ -104,9 +104,13 @@ public class BoostAudioUnit: AVSpeechSynthesisProviderAudioUnit {
         get {
             traced("fullState get") {
                 var s = super.fullState ?? [:]
+                #if os(macOS)
+                s[UsableVoices.stateKey] = worker.availableVoices().map { ["id": $0.id, "name": $0.name, "lang": $0.lang] }
+                #else
                 s[UsableVoices.stateKey] = AVSpeechSynthesisVoice.speechVoices()
                     .filter { VoiceEntry.isWrappable($0.identifier) }
                     .map { ["id": $0.identifier, "name": $0.name, "lang": $0.language] }
+                #endif
                 if sendLog {
                     sendLog = false
                     s[DiagnosticLog.logKey] = DiagnosticLog.contents()
@@ -162,7 +166,7 @@ public class BoostAudioUnit: AVSpeechSynthesisProviderAudioUnit {
         #if os(macOS)
         worker.warm(first.id)
         #else
-        worker.warm(first.main, secondary: first.secondary)
+        worker.warm(first.main, secondary: first.secondary, third: first.third)
         #endif
     }
 
