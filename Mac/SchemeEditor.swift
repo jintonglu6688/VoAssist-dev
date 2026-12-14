@@ -14,6 +14,7 @@ struct SchemeEditor: View {
     private var voices: [VoiceEntry] { voiceCatalog.voices }
     private var voiceLabels: [String: String] { voiceCatalog.labels }
     @State private var loading = true
+    @State private var didLoadVoices = false
     @State private var samples: [String: String] = [:]
     @State private var confirmDelete = false
     @State private var pendingVoice: VoiceEntry?
@@ -262,7 +263,8 @@ struct SchemeEditor: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel(Text("\(title)，\(current.map { voiceLabels[$0.id] ?? $0.name } ?? "不使用")"))
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text(current.map { voiceLabels[$0.id] ?? $0.name } ?? L10n.text("不使用")))
                 Button(L10n.text("试听")) {
                     guard let current else { return }
                     sampler.play(current, text: samples[title] ?? VoiceSamples.text(for: current.lang)) { error = $0 }
@@ -281,9 +283,9 @@ struct SchemeEditor: View {
         Task {
             guard let catalogue = await voiceCatalog.refresh() else { loading = false; return }
             error = catalogue.warning
-            if isNew {
-                draft.main = voices.first { $0.id == draft.main.id } ?? voices.first(where: { LanguageRuns.isChinese($0.lang) }) ?? voices.first ?? draft.main
-                draft.secondary = voices.first { $0.id == draft.secondary?.id } ?? voices.first { LanguageRuns.languageGroup($0.lang) != LanguageRuns.languageGroup(draft.main.lang) }
+            if isNew && !catalogue.voices.isEmpty {
+                catalogue.updateNewDraft(&draft, initial: !didLoadVoices)
+                didLoadVoices = true
             }
             loading = false
         }

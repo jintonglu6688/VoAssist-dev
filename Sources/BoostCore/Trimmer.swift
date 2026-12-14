@@ -91,8 +91,12 @@ public final class Trimmer {
         }
         guard started else { return out }
         if let cap = capMs {
-            // 衔接时间包含余韵，避免额外叠加停顿；最多保留 60 ms 的轻微收尾。
+            #if os(macOS)
+            // Mac 衔接时间包含余韵，最多保留 60 ms 的轻微收尾。
             let n = max(Int(Double(cap) * perMs), decayLength())
+            #else
+            let n = Int(Double(cap) * perMs)
+            #endif
             var pause = Array(pending.prefix(n))
             if pending.count > n { Trimmer.fadeTail(&pause, gapFade) }
             pause += [Float](repeating: 0, count: n - pause.count)

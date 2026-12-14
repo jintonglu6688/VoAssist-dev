@@ -3,40 +3,32 @@ import Foundation
 /// 沙盒 App 的逻辑合成器。目录和音频均来自独立服务，前端不创建脚本声音对象。
 final class RemoteSpeechBackend: NSObject, SpeechBackend, SpeechPlayback {
     private let lock = NSLock()
-    private var connection: NSXPCConnection?
+    private let connection = SpeechConnection()
     private var inbox: SpeechInbox?
     private var generation = 0
     private var currentSegment = 0
 
-    private func service() -> SpeechRendering {
-        lock.lock(); defer { lock.unlock() }
-        if connection == nil {
+    private func service(for response: SpeechInbox) -> SpeechRendering {
+        let active = connection.acquire {
             let c = NSXPCConnection(machServiceName: SpeechServiceIdentity.name)
             c.remoteObjectInterface = NSXPCInterface(with: SpeechRendering.self)
             c.exportedInterface = NSXPCInterface(with: SpeechPlayback.self)
             c.exportedObject = PlaybackReceiver(self)
-            c.interruptionHandler = { [weak self] in self?.disconnected(L10n.text("语音服务已中断，请重新朗读。")) }
-            c.invalidationHandler = { [weak self] in self?.disconnected(L10n.text("语音服务不可用，请在“后台服务”中检查状态。")) }
-            c.resume(); connection = c
+            return c
         }
-        return connection!.remoteObjectProxyWithErrorHandler { [weak self] error in
-            self?.disconnected(L10n.text("无法连接语音服务：\(error.localizedDescription)"))
+        return active.remoteObjectProxyWithErrorHandler { error in
+            response.push(.init(terminal: "error", error: L10n.text("无法连接语音服务：\(error.localizedDescription)")))
         } as! SpeechRendering
     }
-    private func disconnected(_ message: String) {
-        lock.lock(); let current = inbox; let old = connection; connection = nil; lock.unlock()
-        old?.invalidationHandler = nil; old?.interruptionHandler = nil; old?.invalidate()
-        current?.push(.init(terminal: "error", error: message))
-    }
-    deinit { connection?.invalidate() }
 
     /// 只在后台线程调用。接口保留显式刷新，脚本错误作为 warning 返回。
     static func catalogue(refresh: Bool = false) throws -> SpeechCatalog {
         let client = RemoteSpeechBackend(), response = SpeechInbox()
-        client.lock.lock(); client.inbox = response; client.lock.unlock()
-        client.service().hello(SpeechServiceIdentity.version) { error in
+        let proxy = client.service(for: response)
+        defer { client.connection.invalidate() }
+        proxy.hello(SpeechServiceIdentity.version) { error in
             if let error { response.push(.init(terminal: "error", error: error)); return }
-            client.service().catalogue(refresh) { data, error in
+            proxy.catalogue(refresh) { data, error in
                 response.push(.init(terminal: error == nil ? "done" : "error", error: error, metadata: data))
             }
         }
@@ -60,7 +52,7 @@ final class RemoteSpeechBackend: NSObject, SpeechBackend, SpeechPlayback {
         if isCancelled() { return .cancelled }
         let current = SpeechInbox()
         lock.lock(); generation += 1; let token = generation; currentSegment = 0; inbox = current; lock.unlock()
-        let proxy = service()
+        let proxy = service(for: current)
         defer { lock.lock(); if generation == token { inbox = nil }; lock.unlock(); current.abandon() }
         let data = try JSONEncoder().encode(request)
         proxy.hello(SpeechServiceIdentity.version) { error in

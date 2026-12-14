@@ -54,9 +54,12 @@ public enum PieceCut: String, Codable, CaseIterable {
 }
 
 public enum ApplePlanner {
-    /// 无标点换声音时的衔接时间，默认播放时长为 30 ms，不随语速缩短。
-    /// 裁剪器在这段时间内保留轻微余韵；实际合成使用每次请求读取的设置。
+    #if os(macOS)
+    /// Mac 方案可配置无标点换声音的衔接时间。iOS 保留原来的无额外停顿行为。
     public static let switchPauseMs = 30
+    #else
+    public static let switchPauseMs = 0
+    #endif
 
     /// The pause where the voices switch after a punctuation mark, in ms at the normal speed: the main voice's own pause
     /// there. Each voice ends its piece as an utterance, which keeps almost none of it (28-44 ms where Tingting reading
@@ -109,7 +112,11 @@ public enum ApplePlanner {
         if let punctuation = punctuationPause(after: text) {
             return Int((Double(punctuation) / max(speed, 0.1)).rounded())
         }
+        #if os(macOS)
         return min(100, max(0, pauseMs))
+        #else
+        return 0
+        #endif
     }
 
     static func punctuationPause(after text: String) -> Int? {
@@ -321,9 +328,13 @@ public enum ApplePlanner {
             return switchPause(after: segs[i].text, speed: mainSpeed,
                                pauseMs: switchPauseMs ?? scheme.effectiveSwitchPauseMs)
         }
+        #if os(macOS)
         let fixedPauses = segs.indices.dropLast().map { i in
             !segs[i + 1].pauseBefore && !segs[i].endsInSpokenSymbol && punctuationPause(after: segs[i].text) == nil
         }
+        #else
+        let fixedPauses = Array(repeating: false, count: caps.count)
+        #endif
         var pieceCaps: [Int?] = []
         var pieceFixedPauses: [Bool] = []
         var switchAt = 0

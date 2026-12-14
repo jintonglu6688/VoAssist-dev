@@ -41,13 +41,9 @@ enum InstallationRuntime {
         return team
     }
 
-    static func verify(_ app: URL, expectedTeam: String) throws {
-        try AssistantInstallation.checkStructure(app)
+    static func verify(_ app: URL, layout: AssistantInstallation.Layout, expectedTeam: String) throws {
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-        let components = ["", "Contents/PlugIns/VoAssistMacVoice.appex",
-            "Contents/PlugIns/VoAssistMacVoice.appex/Contents/XPCServices/VoAssistNativeSpeechService.xpc",
-            "Contents/Library/VoAssistSpeech/VoAssistSpeechService"]
-        for component in components {
+        for component in layout.signedComponents {
             guard try team(app.appendingPathComponent(component)) == expectedTeam else {
                 throw InstallFailure(L10n.text("安装包或已有应用的签名团队不一致，已取消安装。"))
             }
@@ -105,14 +101,15 @@ enum InstallationRuntime {
     }
 
     static func ownedProcesses(_ snapshot: [InstallerProcess], app: URL, uid: UInt32) -> [InstallerProcess] {
-        let paths = Set(AssistantInstallation.requiredFiles.prefix(4).map { app.appendingPathComponent($0).path })
-        let script = app.appendingPathComponent("Contents/Library/VoAssistSpeech/TTSService.swift").path
+        let executables = AssistantInstallation.Layout.current.executables + AssistantInstallation.Layout.build40.executables
+        let paths = Set(executables.map { app.appendingPathComponent($0).path })
+        let script = app.appendingPathComponent(AssistantInstallation.script).path
         var owned = snapshot.filter {
             $0.uid == uid && (paths.contains($0.executable) ||
                 (["swift", "swift-frontend"].contains(URL(fileURLWithPath: $0.executable).lastPathComponent) && $0.arguments.contains(script)))
         }
         // 仅跟踪语音服务的解释器子进程，不跟踪主 App 打开的其他应用。
-        var parents = Set(owned.filter { $0.executable != app.appendingPathComponent(AssistantInstallation.requiredFiles[0]).path }.map(\.pid))
+        var parents = Set(owned.filter { $0.executable != app.appendingPathComponent(AssistantInstallation.mainExecutable).path }.map(\.pid))
         while true {
             let children = snapshot.filter {
                 $0.uid == uid && parents.contains($0.parent) && !parents.contains($0.pid)
@@ -135,7 +132,7 @@ enum InstallationRuntime {
                      stopJob: () throws -> Void = stopRegisteredService) throws {
         let original = ownedProcesses(try processes(), app: app, uid: getuid())
         status(L10n.text("退出旧助手…"))
-        let mainPath = app.appendingPathComponent(AssistantInstallation.requiredFiles[0]).path
+        let mainPath = app.appendingPathComponent(AssistantInstallation.mainExecutable).path
         for process in original where process.executable == mainPath {
             if let running = NSRunningApplication(processIdentifier: process.pid) { _ = running.terminate() }
         }

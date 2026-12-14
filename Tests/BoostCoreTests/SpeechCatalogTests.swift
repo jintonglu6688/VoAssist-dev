@@ -5,6 +5,22 @@ final class SpeechCatalogTests: XCTestCase {
     private let a = VoiceEntry(id: "com.apple.voice.a", name: "婷婷", lang: "zh-CN")
     private let b = VoiceEntry(id: "com.apple.voice.b", name: "声音1", lang: "zh-CN")
     private let c = VoiceEntry(id: "com.apple.voice.c", name: "声音1", lang: "zh-CN")
+    func testRefreshKeepsFirstSecondaryOffAndPreservesSecond() {
+        let catalog = SpeechCatalog.select(native: [a, .samantha], script: [])
+        var draft = VoiceScheme(name: "", main: .tingting, secondary: .samantha)
+        catalog.updateNewDraft(&draft, initial: true)
+        XCTAssertEqual(draft.main, a)
+        XCTAssertEqual(draft.secondary, .samantha)
+        draft.secondary = nil
+        draft.third = .samantha
+        catalog.updateNewDraft(&draft, initial: false)
+        XCTAssertNil(draft.secondary)
+        XCTAssertEqual(draft.third, .samantha)
+        XCTAssertFalse(draft.hasDuplicateLanguages)
+        SpeechCatalog.select(native: [b], script: []).updateNewDraft(&draft, initial: false)
+        XCTAssertEqual(draft.main, a)
+        XCTAssertEqual(draft.third, .samantha)
+    }
     func testEqualSizedListsKeepBothUniqueVoicesAndSameNameVariants() {
         let result = SpeechCatalog.select(native: [a, b], script: [b, c])
         XCTAssertEqual(Set(result.voices.map(\.id)), Set([a.id, b.id, c.id]))

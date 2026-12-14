@@ -726,8 +726,7 @@ extension BoostSynthesis {
                     }
                     // where the voices change: the pause its punctuation asks for, else none (as `ApplePlan.switchCapMs`)
                     if i < runs.count - 1 {
-                        emit(proc.endStretch(capMs: ApplePlanner.switchPause(after: words, speed: speed, pauseMs: scheme.effectiveSwitchPauseMs),
-                                             fixedPlaybackPause: ApplePlanner.punctuationPause(after: words) == nil))
+                        emit(proc.endStretch(capMs: ApplePlanner.switchPause(after: words, speed: speed)))
                     }
                 }
             }

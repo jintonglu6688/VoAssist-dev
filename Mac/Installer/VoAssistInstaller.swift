@@ -64,7 +64,7 @@ final class InstallerDelegate: NSObject, NSApplicationDelegate {
                         }
                     }
                     return try AssistantInstallation.install(payload: payload, applications: URL(fileURLWithPath: "/Applications"),
-                        verify: { try InstallationRuntime.verify($0, expectedTeam: team) },
+                        verify: { try InstallationRuntime.verify($0, layout: $1, expectedTeam: team) },
                         stop: { try InstallationRuntime.stop(app: $0, status: progress) }, status: progress)
                 }.value
                 status = L10n.text("启动新版助手…")
